@@ -35,6 +35,8 @@ class ScreenReaderService : AccessibilityService() {
         @Volatile var lastPkg = ""
         @Volatile var lastTexts: List<String> = emptyList()
         @Volatile var hitCount = 0
+        private var lastParseAt = 0L
+        private const val MIN_GAP_MS = 600L
     }
 
     override fun onServiceConnected() {
@@ -64,6 +66,11 @@ class ScreenReaderService : AccessibilityService() {
         hitCount++
 
         // 只把"像付款页"的界面往下传，避免聊天/列表页刷屏
+        // 内容变化事件很密集，节流避免频繁解析
+        val now = System.currentTimeMillis()
+        if (now - lastParseAt < MIN_GAP_MS && !NodeParser.looksLikePayPage(texts.joinToString(" "))) return
+        lastParseAt = now
+
         val joined = texts.joinToString(" ")
         Log.i(TAG, "event pkg=$pkg nodes=${texts.size} hasMoney=${hasMoney(joined)}")
         // 有金额就尝试解析（付款页未必带"支付成功"字样）

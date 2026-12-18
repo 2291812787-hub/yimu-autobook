@@ -12,8 +12,8 @@ android {
         applicationId = "top.webchangming.yimubook"
         minSdk = 26
         targetSdk = 34
-        versionCode = 13
-        versionName = "0.13-fix-a11y"
+        versionCode = 14
+        versionName = "0.14-a11y-ok"
 
         // 从 CI secret 注入，不进代码库
         val mcpUrl = System.getenv("MCP_URL") ?: "http://192.168.31.226:8067/mcp"
@@ -51,5 +51,4 @@ dependencies {
     implementation("org.json:json:20240303")
     testImplementation("junit:junit:4.13.2")
     // 本地离线中文 OCR
-    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
 }
