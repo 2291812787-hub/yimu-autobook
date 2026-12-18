@@ -39,34 +39,33 @@ object BillParser {
      * 明确排除"可用额度/余额/尾号/日期/时间"附近的数字。
      */
     private fun extractAmount(text: String): Double? {
-        // 排除区：额度、余额、卡号、日期时间 —— 先把这些片段挖掉再找金额
-        val masked = Regex(
-            """(可用额度|额度|余额|尾号|卡号|账户|账户余额|积分)[^，。；,;]*"""
-        ).replace(text, " ")
-
         val num = """(\d{1,3}(?:,\d{3})+|\d+)(\.\d{1,2})?"""
 
-        // 1) 货币标记在前
-        Regex("""(?:¥|￥|RMB|CNY|RMB￥)\s*$num""", RegexOption.IGNORE_CASE)
-            .find(masked)?.let { g ->
+        // 1) 带货币标记的数字最可信，先找它（屏蔽会被破坏，所以放最前）
+        Regex("""(?:¥|￥|RMB|CNY)\s*$num""", RegexOption.IGNORE_CASE)
+            .find(text)?.let { g ->
                 val v = (g.groupValues[1].replace(",", "") + g.groupValues[2]).toDoubleOrNull()
                 if (v != null && v > 0) return v
             }
 
-        // 2) 货币标记在后：49.01元
-        Regex("""$num\s*元""").find(masked)?.let { g ->
+        // 2) 数字 + 元
+        Regex("""$num\s*元""").find(text)?.let { g ->
             val v = (g.groupValues[1].replace(",", "") + g.groupValues[2]).toDoubleOrNull()
             if (v != null && v > 0) return v
         }
 
         // 3) 动词 + 数字
-        Regex("""(?:消费|付款|支付|扣款|扣费|支出|收入|入账|到账|收款)\s*[^\d]{0,6}$num""")
-            .find(masked)?.let { g ->
+        Regex("""(?:消费|付款|支付|扣款|扣费|支出|收入|入账|到账|收款|转出|转入)\s*[^\d]{0,6}$num""")
+            .find(text)?.let { g ->
                 val v = (g.groupValues[1].replace(",", "") + g.groupValues[2]).toDoubleOrNull()
                 if (v != null && v > 0) return v
             }
 
-        // 4) 兜底：第一个像金额的数字（过滤掉日期时间样式的）
+        // 4) 兜底：挖掉额度/余额等干扰项，但只挖到最近的标点，绝不跨句
+        val masked = Regex(
+            """(?:可用额度|余额|积分|额度)[^，。；,;\d]{0,10}\d+(?:\.\d{1,2})?"""
+        ).replace(text, " ")
+
         val cleaned = Regex("""\d{1,2}:\d{2}""").replace(masked, " ")
             .let { Regex("""\d{4}-\d{1,2}-\d{1,2}""").replace(it, " ") }
             .let { Regex("""\d{1,2}[月日]""").replace(it, " ") }
@@ -122,10 +121,22 @@ object BillParser {
         val type = when {
             hasIncome && !hasExpense -> "income"
             hasIncome && hasExpense -> {
-                // 谁在前谁说了算
-                val i = incomeWords.map { body.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: Int.MAX_VALUE
-                val e = expenseWords.map { body.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: Int.MAX_VALUE
-                if (i < e) "income" else "expense"
+                // 两者都有时不能只看谁在前：
+                // "微信支付收款" 里"支付"是品牌词，真正的语义是"收款"。
+                // 强信号优先：明确的收/支动词比品牌词可信。
+                val strongIncome = listOf("收款", "入账", "到账", "已收钱", "退款", "返还", "存入")
+                    .any { body.contains(it) }
+                val strongExpense = listOf("消费", "扣款", "扣费", "支出", "转出", "刷卡")
+                    .any { body.contains(it) }
+                when {
+                    strongIncome && !strongExpense -> "income"
+                    strongExpense && !strongIncome -> "expense"
+                    else -> {
+                        val i = incomeWords.map { body.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: Int.MAX_VALUE
+                        val e = expenseWords.map { body.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: Int.MAX_VALUE
+                        if (i < e) "income" else "expense"
+                    }
+                }
             }
             else -> "expense"
         }
@@ -162,7 +173,12 @@ object BillParser {
         return when (pkg) {
             "com.eg.android.AlipayGphone" -> "支付宝"
             "com.tencent.mm" -> "微信"
-            "com.android.mms" -> title.ifBlank { "银行短信" }
+            "com.android.mms" -> {
+                // 短信里的【银行名】是渠道不是商户，商户留空待用户补
+                val bank = Regex("""【(.{2,10}?银行)】""").find(body)?.groupValues?.get(1)
+                    ?: title.take(10)
+                if (bank.isNotBlank() && bank != "银行短信") "$bank(商户待定)" else "商户待定"
+            }
             else -> title.take(20)
         }
     }
