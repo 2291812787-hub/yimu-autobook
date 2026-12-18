@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="a11y_desc">读取付款页面的金额与商品名，用于自动记账</string>
+</resources>
