@@ -86,7 +86,7 @@ class McpClient(
     fun probe(): ProbeResult {
         return try {
             val info = initialize()
-            val server = info.optJSONObject("result")?.let { null } ?: info
+            val serverName = info.optString("serverInfo", "")
             val overview = callTool("get_overview")
             ProbeResult(
                 ok = true,
