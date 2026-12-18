@@ -83,15 +83,16 @@ class McpClient(
     }
 
     /** 探活 + 拉总览，返回可读结果 */
+    fun ping(): Boolean = try { initialize(); true } catch (_: Exception) { false }
+
     fun probe(): ProbeResult {
         return try {
-            val info = initialize()
-            val serverName = info.optString("serverInfo", "")
+            initialize()
             val overview = callTool("get_overview")
             ProbeResult(
                 ok = true,
                 message = buildString {
-                    append("MCP 连通\n")
+                    append("MCP 连通  ").append(baseUrl).append('\n')
                     append("账本: ").append(overview.optString("book_name")).append('\n')
                     append("今日: ").append(overview.optString("today")).append('\n')
                     val today = overview.optJSONObject("today_summary")
@@ -109,6 +110,23 @@ class McpClient(
             )
         } catch (e: Exception) {
             ProbeResult(false, "连接失败: ${e.javaClass.simpleName}: ${e.message}", "")
+        }
+    }
+    companion object {
+        /**
+         * 自动找到可用的 MCP 地址。
+         * 同一台手机上 127.0.0.1 永远有效；换网只需重新探测，不用用户填 IP。
+         */
+        fun discover(ctx: android.content.Context): Pair<McpClient, String>? {
+            val token = McpConfig.token(ctx)
+            for (url in McpConfig.candidates(ctx)) {
+                val c = McpClient(baseUrl = url, token = token)
+                if (c.ping()) {
+                    McpConfig.save(ctx, url, token)
+                    return c to url
+                }
+            }
+            return null
         }
     }
 }

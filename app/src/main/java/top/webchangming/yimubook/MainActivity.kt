@@ -57,9 +57,19 @@ fun MainScreen(activity: MainActivity) {
     var pending by remember { mutableStateOf(AutoBook.pendingCount) }
 
     fun probe() = scope.launch {
-        val r = withContext(Dispatchers.IO) { McpClient(baseUrl = McpConfig.url(activity), token = McpConfig.token(activity)).probe() }
+        mcpMsg = "探测中…"
+        val r = withContext(Dispatchers.IO) {
+            // 先自动找可用地址，找不到再用保存的
+            val found = McpClient.discover(activity)
+            if (found != null) {
+                found.first.probe()
+            } else {
+                McpClient(baseUrl = McpConfig.url(activity), token = McpConfig.token(activity)).probe()
+            }
+        }
         mcpOk = r.ok
-        mcpMsg = r.message.lineSequence().firstOrNull() ?: ""
+        mcpMsg = r.message.lines().take(2).joinToString("\n")
+        urlText = McpConfig.url(activity)
         if (r.ok) withContext(Dispatchers.IO) { AutoBook.flushPending() }
     }
 

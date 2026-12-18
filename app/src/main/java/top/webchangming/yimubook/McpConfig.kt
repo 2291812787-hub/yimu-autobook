@@ -17,7 +17,27 @@ object McpConfig {
     private const val DEFAULT_URL = BuildConfig.MCP_URL
     private const val DEFAULT_TOKEN = BuildConfig.MCP_TOKEN
 
-    fun url(ctx: Context): String = prefs(ctx).getString(KEY_URL, DEFAULT_URL) ?: DEFAULT_URL
+    /**
+     * 候选地址：同一台手机上永远优先回环，
+     * 它不受换网影响，是一木 MCP 最稳的入口。
+     */
+    fun candidates(ctx: Context): List<String> {
+        val saved = prefs(ctx).getString(KEY_URL, "") ?: ""
+        val out = mutableListOf<String>()
+        if (saved.isNotBlank()) out.add(saved)
+        out.add("http://127.0.0.1:8067/mcp")
+        out.add("http://localhost:8067/mcp")
+        out.add(DEFAULT_URL)
+        // 当前网络接口 IP（回环不通时的备选）
+        NetworkInfo.allIpv4().forEach { out.add("http://$it:8067/mcp") }
+        return out.distinct()
+    }
+
+    fun url(ctx: Context): String {
+        val saved = prefs(ctx).getString(KEY_URL, "") ?: ""
+        return saved.ifBlank { "http://127.0.0.1:8067/mcp" }
+    }
+
     fun token(ctx: Context): String = prefs(ctx).getString(KEY_TOKEN, DEFAULT_TOKEN) ?: DEFAULT_TOKEN
 
     fun save(ctx: Context, url: String, token: String) {
@@ -44,13 +64,16 @@ object McpConfig {
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
 }
 
-/** 读取本机 IPv4 */
+/** 读取本机 IPv4 列表 */
 object NetworkInfo {
-    fun localIpv4(): String? = try {
+    fun localIpv4(): String? = allIpv4().firstOrNull()
+
+    fun allIpv4(): List<String> = try {
         java.net.NetworkInterface.getNetworkInterfaces().toList()
             .flatMap { it.inetAddresses.toList() }
             .filterIsInstance<java.net.Inet4Address>()
-            .firstOrNull { !it.isLoopbackAddress && it.isSiteLocalAddress }
-            ?.hostAddress
-    } catch (_: Exception) { null }
+            .filter { !it.isLoopbackAddress && !it.isAnyLocalAddress }
+            .mapNotNull { it.hostAddress }
+            .distinct()
+    } catch (_: Exception) { emptyList() }
 }
