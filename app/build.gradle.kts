@@ -12,8 +12,8 @@ android {
         applicationId = "top.webchangming.yimubook"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2-listener"
+        versionCode = 3
+        versionName = "0.3-parser-fix"
 
         // 从 CI secret 注入，不进代码库
         val mcpUrl = System.getenv("MCP_URL") ?: "http://192.168.31.226:8067/mcp"
@@ -49,4 +49,5 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.json:json:20240303")
+    testImplementation("junit:junit:4.13.2")
 }

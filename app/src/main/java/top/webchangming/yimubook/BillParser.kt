@@ -15,27 +15,87 @@ object BillParser {
         val raw: String
     )
 
-    // 金额：支持 12.34 / 12 / 1,234.56
-    private val amountRe = Regex("""(?:¥|￥|RMB)?\s*(\d{1,3}(?:,\d{3})+|\d+)(\.\d{1,2})?""")
+    /** 清理系统拼接的噪音：[6条]、[2条] 前缀、重复段落 */
+    private fun clean(text: String): String {
+        var t = text
+        // 去掉 [6条] 这类计数标记
+        t = Regex("""\[\d+条\]""").replace(t, " ")
+        // 去掉重复拼接：如果后半段完全等于前半段，只留一份
+        val half = t.length / 2
+        if (t.length > 20) {
+            val a = t.substring(0, half).trim()
+            val b = t.substring(half).trim()
+            if (a == b) t = a
+        }
+        // 多个连续空白压成一个
+        return t.replace(Regex("\\s+"), " ").trim()
+    }
+
+    /**
+     * 金额提取，按可信度分级：
+     * 1. 带货币标记（¥ ￥ RMB CNY $ 元）的数字 —— 最可信
+     * 2. "消费/付款/支出/收入 + 数字" 结构
+     * 3. 任意数字（兜底）
+     * 明确排除"可用额度/余额/尾号/日期/时间"附近的数字。
+     */
+    private fun extractAmount(text: String): Double? {
+        // 排除区：额度、余额、卡号、日期时间 —— 先把这些片段挖掉再找金额
+        val masked = Regex(
+            """(可用额度|额度|余额|尾号|卡号|账户|账户余额|积分)[^，。；,;]*"""
+        ).replace(text, " ")
+
+        val num = """(\d{1,3}(?:,\d{3})+|\d+)(\.\d{1,2})?"""
+
+        // 1) 货币标记在前
+        Regex("""(?:¥|￥|RMB|CNY|RMB￥)\s*$num""", RegexOption.IGNORE_CASE)
+            .find(masked)?.let { g ->
+                val v = (g.groupValues[1].replace(",", "") + g.groupValues[2]).toDoubleOrNull()
+                if (v != null && v > 0) return v
+            }
+
+        // 2) 货币标记在后：49.01元
+        Regex("""$num\s*元""").find(masked)?.let { g ->
+            val v = (g.groupValues[1].replace(",", "") + g.groupValues[2]).toDoubleOrNull()
+            if (v != null && v > 0) return v
+        }
+
+        // 3) 动词 + 数字
+        Regex("""(?:消费|付款|支付|扣款|扣费|支出|收入|入账|到账|收款)\s*[^\d]{0,6}$num""")
+            .find(masked)?.let { g ->
+                val v = (g.groupValues[1].replace(",", "") + g.groupValues[2]).toDoubleOrNull()
+                if (v != null && v > 0) return v
+            }
+
+        // 4) 兜底：第一个像金额的数字（过滤掉日期时间样式的）
+        val cleaned = Regex("""\d{1,2}:\d{2}""").replace(masked, " ")
+            .let { Regex("""\d{4}-\d{1,2}-\d{1,2}""").replace(it, " ") }
+            .let { Regex("""\d{1,2}[月日]""").replace(it, " ") }
+
+        Regex(num).find(cleaned)?.let { g ->
+            val v = (g.groupValues[1].replace(",", "") + g.groupValues[2]).toDoubleOrNull()
+            if (v != null && v > 0 && v < 1_000_000) return v
+        }
+        return null
+    }
 
     private val incomeWords = listOf(
         "收款", "收入", "入账", "到账", "转账给你", "已收钱", "退款",
-        "红包已存入", "收益", "利息", "工资", "返还"
+        "红包已存入", "收益", "利息", "工资", "返还", "存入"
     )
 
     private val expenseWords = listOf(
         "支付", "付款", "消费", "扣款", "扣费", "已付", "支出",
-        "交易成功", "自动扣费", "购买"
+        "交易成功", "自动扣费", "购买", "刷卡"
     )
 
     // 商户 → 分类映射（按顺序命中）
     private val merchantRules: List<Triple<Regex, String, String>> = listOf(
-        Triple(Regex("美团|饿了么|肯德基|麦当劳|瑞幸|星巴克|餐|饭|food|火锅|奶茶|咖啡"),
+        Triple(Regex("拼多多|淘宝|天猫|京东|唯品会|苏宁|抖音商城"),
+            "生活/日用", "日用品"),
+        Triple(Regex("美团|饿了么|肯德基|麦当劳|瑞幸|星巴克|餐|饭|火锅|奶茶|咖啡"),
             "食品餐饮", "晚餐"),
         Triple(Regex("滴滴|地铁|公交|打车|铁路|12306|加油|停车"),
             "出行交通", "打车"),
-        Triple(Regex("淘宝|天猫|拼多多|京东|唯品会|苏宁"),
-            "生活/日用", "日用品"),
         Triple(Regex("话费|移动|联通|电信"),
             "应用/充值", "话费"),
         Triple(Regex("bilibili|哔哩|爱奇艺|腾讯视频|网易云|QQ音乐|会员"),
@@ -51,26 +111,26 @@ object BillParser {
     )
 
     fun parse(title: String, text: String, pkg: String): Parsed? {
-        val body = "$title $text".trim()
+        val body = clean("$title $text")
         if (body.isEmpty()) return null
 
-        // 至少要有金额，且金额不能是明显无关的数字
-        val m = amountRe.find(body) ?: return null
-        val amount = (m.groupValues[1].replace(",", "") + m.groupValues[2]).toDoubleOrNull()
-            ?: return null
+        val amount = extractAmount(body) ?: return null
         if (amount <= 0 || amount > 1_000_000) return null
 
-        // 判断方向
         val hasIncome = incomeWords.any { body.contains(it) }
         val hasExpense = expenseWords.any { body.contains(it) }
         val type = when {
             hasIncome && !hasExpense -> "income"
-            hasIncome && hasExpense -> if (body.indexOf("收") in 0..3) "income" else "expense"
+            hasIncome && hasExpense -> {
+                // 谁在前谁说了算
+                val i = incomeWords.map { body.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: Int.MAX_VALUE
+                val e = expenseWords.map { body.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: Int.MAX_VALUE
+                if (i < e) "income" else "expense"
+            }
             else -> "expense"
         }
 
-        // 商户：优先取标题里第一个有意义的片段
-        val merchant = extractMerchant(title, text, pkg)
+        val merchant = extractMerchant(title, text, pkg, body)
 
         val (cat, sub) = when (type) {
             "income" -> "营收" to ""
@@ -83,22 +143,26 @@ object BillParser {
         return Parsed(type, amount, merchant, cat, sub, body)
     }
 
-    private fun extractMerchant(title: String, text: String, pkg: String): String {
-        // 形如 "向 XX 付款" / "XX 收款" / "在 XX 消费"
+    private fun extractMerchant(title: String, text: String, pkg: String, body: String): String {
+        // 短信/推送常见的商户表达
         val patterns = listOf(
             Regex("""向\s*(.{1,20}?)\s*(?:付款|转账)"""),
-            Regex("""在\s*(.{1,20}?)\s*(?:消费|支付)"""),
-            Regex("""(?:付款给|转账给)\s*(.{1,20})"""),
-            Regex("""\[(.{1,20}?)\]""")
+            Regex("""在\s*(.{1,20}?)\s*(?:消费|支付|购买)"""),
+            Regex("""(?:付款给|转账给|收款方[:：]?)\s*(.{1,20})"""),
+            Regex("""【(.{1,20}?)】""")
         )
         for (p in patterns) {
-            p.find(text)?.let { return it.groupValues[1].trim() }
-            p.find(title)?.let { return it.groupValues[1].trim() }
+            p.find(body)?.let {
+                val v = it.groupValues[1].trim()
+                // 【】里如果是银行名，说明是渠道不是商户
+                if (v.isNotEmpty() && !v.contains("银行") && !Regex("""\d+条""").matches(v)) return v
+            }
         }
+        // 银行短信：标题就是银行名，商户未知
         return when (pkg) {
             "com.eg.android.AlipayGphone" -> "支付宝"
             "com.tencent.mm" -> "微信"
-            "com.android.mms" -> "银行短信"
+            "com.android.mms" -> title.ifBlank { "银行短信" }
             else -> title.take(20)
         }
     }
