@@ -43,6 +43,9 @@ private fun notifAccess(ctx: android.content.Context): Boolean {
 @Composable
 fun MainScreen(activity: MainActivity) {
     val scope = rememberCoroutineScope()
+    var editing by remember { mutableStateOf(false) }
+    var urlText by remember { mutableStateOf(McpConfig.url(activity)) }
+    var tokenText by remember { mutableStateOf(McpConfig.token(activity)) }
     var mcpOk by remember { mutableStateOf<Boolean?>(null) }
     var mcpMsg by remember { mutableStateOf("检测中…") }
     var granted by remember { mutableStateOf(notifAccess(activity)) }
@@ -54,7 +57,7 @@ fun MainScreen(activity: MainActivity) {
     var pending by remember { mutableStateOf(AutoBook.pendingCount) }
 
     fun probe() = scope.launch {
-        val r = withContext(Dispatchers.IO) { McpClient(token = BuildConfig.MCP_TOKEN).probe() }
+        val r = withContext(Dispatchers.IO) { McpClient(url = McpConfig.url(activity), token = McpConfig.token(activity)).probe() }
         mcpOk = r.ok
         mcpMsg = r.message.lineSequence().firstOrNull() ?: ""
         if (r.ok) withContext(Dispatchers.IO) { AutoBook.flushPending() }
@@ -93,7 +96,42 @@ fun MainScreen(activity: MainActivity) {
             sub = mcpMsg,
             color = if (mcpOk == true) c.secondaryContainer else c.errorContainer
         ) {
-            Button(onClick = { probe() }) { Text("重新探测") }
+            Row {
+                Button(onClick = { probe() }) { Text("重新探测") }
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(onClick = { editing = !editing }) {
+                    Text(if (editing) "收起" else "改地址")
+                }
+            }
+            if (editing) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = urlText,
+                    onValueChange = { urlText = it },
+                    label = { Text("MCP 地址") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = tokenText,
+                    onValueChange = { tokenText = it },
+                    label = { Text("令牌") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(6.dp))
+                Button(onClick = {
+                    McpConfig.save(activity, urlText, tokenText)
+                    editing = false
+                    probe()
+                }) { Text("保存并重连") }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "换 WiFi/热点后 IP 会变，在这里改即可，不用重装",
+                    fontSize = 10.sp
+                )
+            }
         }
 
         Spacer(Modifier.height(10.dp))
