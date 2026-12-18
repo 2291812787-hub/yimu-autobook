@@ -39,16 +39,15 @@ class ScreenReaderService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        // 照一木的配置来：只关心窗口/内容变化，延迟压到 10ms
-        val info = serviceInfo ?: AccessibilityServiceInfo()
-        info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
-                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
-        info.notificationTimeout = 10
-        info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
-        info.flags = info.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
-        serviceInfo = info
         running = true
-        Log.i(TAG, "screen reader connected")
+        // 注意：不要在这里重建 serviceInfo，capabilities 由 XML 决定，
+        // 覆盖后 canRetrieveWindowContent 会丢失（实测会变成 capabilities=1，读不到任何内容）。
+        val info = serviceInfo
+        Log.i(
+            TAG,
+            "screen reader connected: caps=${info?.capabilities}, " +
+                    "events=${info?.eventTypes}, timeout=${info?.notificationTimeout}"
+        )
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -66,7 +65,9 @@ class ScreenReaderService : AccessibilityService() {
 
         // 只把"像付款页"的界面往下传，避免聊天/列表页刷屏
         val joined = texts.joinToString(" ")
-        if (ScreenParser.looksLikePaymentPage(joined) || hasMoney(joined)) {
+        Log.i(TAG, "event pkg=$pkg nodes=${texts.size} hasMoney=${hasMoney(joined)}")
+        // 有金额就尝试解析（付款页未必带"支付成功"字样）
+        if (hasMoney(joined) || NodeParser.looksLikePayPage(joined)) {
             AutoBook.onScreenText(pkg, texts)
         }
     }

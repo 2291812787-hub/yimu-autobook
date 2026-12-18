@@ -20,6 +20,9 @@ object NodeParser {
         "确认支付", "立即支付", "订单提交成功", "合计", "去支付"
     )
 
+    fun looksLikePayPage(text: String): Boolean =
+        payHints.any { text.contains(it) }
+
     /** 金额：优先语义前缀，其次 ¥ 标记，最后裸数字 */
     fun extractAmount(texts: List<String>): Double? {
         val num = """(\d{1,3}(?:,\d{3})+|\d+)(\.\d{1,2})?"""
