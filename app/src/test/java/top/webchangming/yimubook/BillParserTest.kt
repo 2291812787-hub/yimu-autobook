@@ -16,7 +16,7 @@ class BillParserTest {
         assertNotNull(p)
         assertEquals(49.01, p!!.amount, 0.001)
         assertEquals("expense", p.type)
-        assertFalse("不应把额度当金额", p.raw.contains("37182.07"))
+        assertFalse("金额不应取到额度", p.amount > 1000)
     }
 
     @Test

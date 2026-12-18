@@ -44,11 +44,12 @@ object BillFusion {
     /** 加一路信号，若凑够可判定就返回合并结果 */
     @Synchronized
     fun add(sig: Signal): Merged? {
-        // 顺手清掉过期的
-        val cutoff = System.currentTimeMillis() - 5 * WINDOW_MS
-        pending.removeAll { it.timeMs < cutoff }
-
         pending.add(sig)
+
+        // 按最新到来的信号倒推过期，而不是用系统时钟——
+        // 这样测试里传入的固定时间戳也能正常工作
+        val newest = pending.maxOfOrNull { it.timeMs } ?: sig.timeMs
+        pending.removeAll { it.timeMs < newest - 5 * WINDOW_MS }
 
         val a = sig.amount ?: return null
         // 金额相同 + 时间邻近，才算同一笔（不按固定时间片分桶，

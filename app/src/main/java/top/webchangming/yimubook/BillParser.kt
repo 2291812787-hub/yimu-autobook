@@ -157,7 +157,7 @@ object BillParser {
     private fun extractMerchant(title: String, text: String, pkg: String, body: String): String {
         // 短信/推送常见的商户表达
         val patterns = listOf(
-            Regex("""向\s*(.{1,20}?)\s*(?:付款|转账)"""),
+            Regex("""向\s*(.{1,20}?)\s*(?:付款|转账|支付)"""),
             Regex("""在\s*(.{1,20}?)\s*(?:消费|支付|购买)"""),
             Regex("""(?:付款给|转账给|收款方[:：]?)\s*(.{1,20})"""),
             Regex("""【(.{1,20}?)】""")
