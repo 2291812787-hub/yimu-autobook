@@ -40,14 +40,15 @@ class ScreenReaderService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         // 照一木的配置来：只关心窗口/内容变化，延迟压到 10ms
-        serviceInfo = serviceInfo.apply {
-            eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
-                    AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
-            notificationTimeout = 10
-            flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
-        }
+        val info = serviceInfo ?: AccessibilityServiceInfo()
+        info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        info.notificationTimeout = 10
+        info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
+        info.flags = info.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        serviceInfo = info
         running = true
-        Log.i(TAG, "screen reader connected, types=${eventTypes}, timeout=${notificationTimeout}")
+        Log.i(TAG, "screen reader connected")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {

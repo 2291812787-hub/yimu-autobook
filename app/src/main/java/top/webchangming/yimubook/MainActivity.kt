@@ -29,6 +29,12 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun a11yEnabled(ctx: android.content.Context): Boolean {
+    val flat = Settings.Secure.getString(
+        ctx.contentResolver, "enabled_accessibility_services") ?: return false
+    return flat.split(':').any { it.contains(ctx.packageName) }
+}
+
 private fun notifAccess(ctx: android.content.Context): Boolean {
     val flat = Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners") ?: return false
     return flat.split(':').any { it.startsWith(ctx.packageName) }
@@ -40,6 +46,8 @@ fun MainScreen(activity: MainActivity) {
     var mcpOk by remember { mutableStateOf<Boolean?>(null) }
     var mcpMsg by remember { mutableStateOf("检测中…") }
     var granted by remember { mutableStateOf(notifAccess(activity)) }
+    var a11yOn by remember { mutableStateOf(a11yEnabled(activity)) }
+    var a11yHits by remember { mutableStateOf(ScreenReaderService.hitCount) }
     var lastResult by remember { mutableStateOf(AutoBook.lastResult) }
     var detail by remember { mutableStateOf(AutoBook.lastDetail) }
     var signals by remember { mutableStateOf(listOf<String>()) }
@@ -56,6 +64,8 @@ fun MainScreen(activity: MainActivity) {
         probe()
         while (true) {
             granted = notifAccess(activity)
+            a11yOn = a11yEnabled(activity)
+            a11yHits = ScreenReaderService.hitCount
             lastResult = AutoBook.lastResult
             detail = AutoBook.lastDetail
             signals = BillListenerService.recent.toList()
@@ -97,6 +107,23 @@ fun MainScreen(activity: MainActivity) {
             if (!granted) Button(onClick = {
                 activity.startActivity(
                     Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }) { Text("去开启") }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // 无障碍读屏（主路径）
+        StatusCard(
+            title = if (a11yOn) "✓ 读屏服务已开启（主路径）" else "✗ 读屏服务未开启",
+            sub = if (ScreenReaderService.running)
+                "监听中 · 命中 $a11yHits 次" else "未运行",
+            color = if (a11yOn) c.secondaryContainer else c.errorContainer
+        ) {
+            if (!a11yOn) Button(onClick = {
+                activity.startActivity(
+                    Intent("android.settings.ACCESSIBILITY_SETTINGS")
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             }) { Text("去开启") }

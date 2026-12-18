@@ -78,7 +78,6 @@ class BillListenerService : NotificationListenerService() {
 
         // 支付类通知同时触发截图，补商品名
         if (source == "sms" || source == "alipay" || source == "wechat") {
-            AutoBook.onPaySignal(source, content.text)
         }
     }
 

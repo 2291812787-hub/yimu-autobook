@@ -11,8 +11,6 @@ import java.util.concurrent.atomic.AtomicLong
  *
  * 主路径：无障碍读屏（节点文本，准确、无 OCR 误差）
  * 辅路径：通知（商户/账户）+ 银行短信（金额最权威）
- *
- * 三路凑齐 8 秒窗口后落账；账户必填，否则账目对不上。
  */
 object AutoBook {
 
@@ -34,7 +32,6 @@ object AutoBook {
         lastFire.set(now)
 
         val parsed = NodeParser.parse(pkg, texts) ?: return
-        // 商品名 / 金额都没有意义时不要
         if (parsed.amount <= 0) return
 
         val sig = BillFusion.Signal(
@@ -52,7 +49,7 @@ object AutoBook {
         if (merged != null) settle(merged) else scheduleFlush()
     }
 
-    /** 无障碍读不到、靠通知补 */
+    /** 通知提供的信号 */
     fun onNotificationSignal(sig: BillFusion.Signal) {
         val merged = BillFusion.add(sig)
         if (merged != null) settle(merged) else scheduleFlush()
@@ -60,7 +57,9 @@ object AutoBook {
 
     private fun scheduleFlush() {
         sched.schedule({
-            BillFusion.flush()?.let { settle(it) }
+            BillFusion.flush()?.let { m ->
+                if (m.sources.contains("screen") || m.sources.size >= 2) settle(m)
+            }
         }, WINDOW_SEC, TimeUnit.SECONDS)
     }
 
@@ -70,13 +69,13 @@ object AutoBook {
         val cat = Category.pick(m)
         val acct = AccountMapper.resolve(m.channel, m.raw)
 
-        // 账户找不到就先暂存，绝不写一条无账户的账
+        // 账户找不到就暂存，绝不写无账户账单
         if (acct.isBlank()) {
             PendingStore.add(m, cat)
             pendingCount = PendingStore.size()
-            lastResult = "已识别 ¥${m.amount}，账户未匹配 → 暂存待补"
-            lastDetail = "商品: ${m.product.ifBlank { "(无)" }}\n渠道: ${m.channel.ifBlank { "(未知)" }}\n" +
-                    "需要把尾号/银行映射到账本账户"
+            lastResult = "已识别 ¥${m.amount}，账户未匹配 → 暂存"
+            lastDetail = "商品: ${m.product.ifBlank { "(无)" }}\n" +
+                    "渠道: ${m.channel.ifBlank { "(未知)" }}\n需补充尾号映射"
             return
         }
 
@@ -90,7 +89,7 @@ object AutoBook {
             put("amount", m.amount)
             put("type", m.type)
             put("category", cat)
-            put("account", acct)      // 必须有
+            put("account", acct)
             put("remark", remark)
         }
 
@@ -126,6 +125,53 @@ object AutoBook {
             McpClient(token = BuildConfig.MCP_TOKEN).callTool("add_bill", args)
         }
         pendingCount = PendingStore.size()
+        return n
+    }
+}
+
+/** 分类推断：按商品名/商户关键词映射到一木已有分类 */
+object Category {
+    private val map = listOf(
+        Regex("纸|纸巾|洗衣|清洁|日用品|垃圾袋|洞洞板|收纳|置物") to "生活/日用",
+        Regex("餐|饭|外卖|奶茶|咖啡|水果|零食|火锅|烧烤") to "食品餐饮",
+        Regex("衣|裤|鞋|帽|护肤|洗发|化妆|美妆") to "服饰/个护",
+        Regex("书|文具|课程|教程|学费|打印") to "文体/教育",
+        Regex("药|医院|挂号|保健|口罩|体检") to "医疗保健",
+        Regex("手机|耳机|电脑|充电|电器|数据线|键盘|平板") to "设备/设施",
+        Regex("打车|地铁|公交|加油|停车|高铁|机票|滴滴") to "出行交通",
+        Regex("猫|狗|宠物|猫粮|狗粮") to "养宠",
+        Regex("健身|羽毛球|球拍|运动|瑜伽") to "运动健康",
+        Regex("电影|游戏|玩具|茶|香|桌游") to "休闲娱乐",
+        Regex("话费|会员|充值|流量|视频会员|订阅") to "应用/充值",
+        Regex("电费|水费|物业|网费|燃气") to "住房/物业",
+        Regex("礼物|红包|送礼|人情") to "送礼人情"
+    )
+
+    fun pick(m: BillFusion.Merged): String {
+        if (m.type == "income") return "营收"
+        val text = "${m.product} ${m.merchant} ${m.raw}"
+        return map.firstOrNull { it.first.containsMatchIn(text) }?.second ?: "生活/日用"
+    }
+}
+
+/** 暂存队列：账户没匹配上或断网时先存，绝不写空账户账单 */
+object PendingStore {
+    private val items = mutableListOf<Pair<BillFusion.Merged, String>>()
+
+    @Synchronized fun add(m: BillFusion.Merged, cat: String) { items.add(m to cat) }
+    @Synchronized fun size() = items.size
+
+    @Synchronized
+    fun drain(writer: (BillFusion.Merged, String) -> JSONObject): Int {
+        var n = 0
+        val it = items.iterator()
+        while (it.hasNext()) {
+            val (m, cat) = it.next()
+            try {
+                val r = writer(m, cat)
+                if (r.optBoolean("success", false)) { it.remove(); n++ } else break
+            } catch (_: Exception) { break }
+        }
         return n
     }
 }
