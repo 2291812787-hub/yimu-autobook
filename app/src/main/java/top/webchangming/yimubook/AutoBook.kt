@@ -102,6 +102,9 @@ object AutoBook {
             put("type", m.type)
             put("category", cat)
             put("remark", remark.take(120))
+            // 账户必填：账户对不上，账目就永远对不上
+            val acct = AccountMapper.resolve(m.channel, m.raw)
+            if (acct.isNotBlank()) put("account", acct)
         }
 
         try {
@@ -126,7 +129,9 @@ object AutoBook {
                 put("amount", m.amount)
                 put("type", m.type)
                 put("category", cat)
-                put("remark", (m.product + " · " + m.merchant).trim(' ', '·'))
+                put("remark", (m.product + " · " + m.merchant).trim(' ', '·').take(120))
+                val acct = AccountMapper.resolve(m.channel, m.raw)
+                if (acct.isNotBlank()) put("account", acct)
             }
             McpClient(token = BuildConfig.MCP_TOKEN).callTool("add_bill", args)
         }

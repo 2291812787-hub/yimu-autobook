@@ -1,43 +1,26 @@
 package top.webchangming.yimubook
 
-import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * 三路信号的来源之一：通知监听。
- *
- * 只做"供料"，不做判断——解析出的结果交给 BillFusion 合并。
- * 付款信号同时会触发截图抓商品名。
+ * 通知监听：按 AutoAccounting 的方式取内容（大文本优先），
+ * 并识别付款账户，避免出现空账户账单。
  */
 class BillListenerService : NotificationListenerService() {
 
     companion object {
         private const val TAG = "YimuAutoBook"
-
-        /** 支付类：既供数据，也触发截图 */
-        private val payApps = setOf(
-            "com.eg.android.AlipayGphone",
-            "com.tencent.mm"
-        )
-        /** 短信：银行消费通知，金额最权威 */
-        private const val SMS = "com.android.mms"
-        /** 电商：偶尔也会有"订单已完成"类通知 */
-        private val shopApps = setOf(
-            "com.xunmeng.pinduoduo",
-            "com.taobao.taobao",
-            "com.jingdong.app.mall"
-        )
-
         val recent = CopyOnWriteArrayList<String>()
         @Volatile var lastStatus: String = "服务未启动"
+        @Volatile var lastRaw: String = ""
     }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
-        lastStatus = "已连接，三路信号在线"
+        lastStatus = "已连接，白名单 ${NoticeExtractor.whitelist.size} 个应用"
     }
 
     override fun onListenerDisconnected() {
@@ -48,68 +31,61 @@ class BillListenerService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val sbn = sbn ?: return
         val pkg = sbn.packageName ?: return
-        val extras = sbn.notification?.extras ?: return
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
-        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
-        val big = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
-        val body = listOf(text, big).filter { it.isNotBlank() }.joinToString(" ")
+        if (pkg !in NoticeExtractor.whitelist) return
 
-        when (pkg) {
-            SMS -> {
-                val p = BillParser.parse(title, body, pkg) ?: return
-                val channel = Regex("""尾号(\d{4})""").find(body)?.groupValues?.get(1)
-                    ?.let { "银行卡$it" } ?: "银行卡"
-                addSignal(
-                    BillFusion.Signal(
-                        source = "sms",
-                        amount = p.amount,
-                        merchant = p.merchant,
-                        channel = channel,
-                        type = p.type,
-                        raw = "$title | $body"
-                    ), label = "短信¥${p.amount}"
-                )
-                // 银行短信到 = 付款确实完成，此时抓屏可能还看得到订单页
-                AutoBook.onPaySignal("sms", body)
-            }
+        val content = NoticeExtractor.extract(sbn.notification?.extras) ?: return
+        val isSms = pkg == "com.android.mms" || pkg == "com.android.phone"
+        val full = "${content.title} ${content.text}".trim()
 
-            in payApps -> {
-                val p = BillParser.parse(title, body, pkg) ?: return
-                val source = if (pkg.contains("Alipay")) "alipay" else "wechat"
-                addSignal(
-                    BillFusion.Signal(
-                        source = source,
-                        amount = p.amount,
-                        merchant = p.merchant,
-                        type = p.type,
-                        raw = "$title | $body"
-                    ), label = "$source¥${p.amount}"
-                )
-                AutoBook.onPaySignal(source, body)
-            }
+        // 原始内容始终留档，方便核对识别偏差
+        lastRaw = "[$pkg] T=${content.title} | B=${content.text}"
 
-            in shopApps -> {
-                // 电商通知通常是发货/物流，不一定有金额，有就收
-                val p = BillParser.parse(title, body, pkg) ?: return
-                addSignal(
-                    BillFusion.Signal(
-                        source = "screen",
-                        amount = p.amount,
-                        merchant = when {
-                            pkg.contains("pinduoduo") -> "拼多多"
-                            pkg.contains("taobao") -> "淘宝"
-                            else -> "京东"
-                        },
-                        raw = "$title | $body"
-                    ), label = "shop¥${p.amount}"
-                )
-            }
+        val parsed = BillParser.parse(content.title, content.text, pkg) ?: return
+        val account = NoticeExtractor.extractAccount(full, pkg)
+        val merchant = when {
+            isSms -> NoticeExtractor.senderName(content.title, content.text) + "(商户待定)"
+            pkg.contains("pinduoduo") -> "拼多多"
+            pkg.contains("taobao") || pkg.contains("tmall") -> "淘宝"
+            pkg.contains("jingdong") -> "京东"
+            pkg.contains("meituan") && pkg.contains("waimai") -> "美团外卖"
+            pkg.contains("sankuai") -> "美团"
+            pkg.contains("ele") -> "饿了么"
+            pkg.contains("didi") -> "滴滴"
+            pkg.contains("Alipay") -> "支付宝"
+            pkg.contains("tencent.mm") -> "微信"
+            else -> parsed.merchant
+        }
+
+        val source = when {
+            isSms -> "sms"
+            pkg.contains("Alipay") -> "alipay"
+            pkg.contains("tencent.mm") -> "wechat"
+            else -> "notice"   // 电商/钱包类
+        }
+
+        val sig = BillFusion.Signal(
+            source = source,
+            amount = parsed.amount,
+            merchant = merchant,
+            // 电商通知的大文本里常带商品名，先当商品候选
+            product = if (source == "notice") content.text.take(60) else "",
+            channel = account,
+            type = parsed.type,
+            raw = full
+        )
+
+        addSignal(sig, "$source ¥${parsed.amount} $account")
+
+        // 支付类通知同时触发截图，补商品名
+        if (source == "sms" || source == "alipay" || source == "wechat") {
+            AutoBook.onPaySignal(source, content.text)
         }
     }
 
     private fun addSignal(sig: BillFusion.Signal, label: String) {
         AutoBook.onNotificationSignal(sig)
-        recent.add(0, "$label · ${sig.merchant}")
+        recent.add(0, label)
         while (recent.size > 60) recent.removeAt(recent.size - 1)
+        Log.i(TAG, "signal $label")
     }
 }
