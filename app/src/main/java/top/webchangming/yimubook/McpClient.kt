@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit
  * 走 Streamable HTTP（JSON-RPC 2.0），同步 POST。
  */
 class McpClient(
-    private val baseUrl: String = "http://192.168.31.226:8067/mcp",
+    private val baseUrl: String = BuildConfig.MCP_URL,
     private val token: String = ""
 ) {
     private val json = "application/json".toMediaType()

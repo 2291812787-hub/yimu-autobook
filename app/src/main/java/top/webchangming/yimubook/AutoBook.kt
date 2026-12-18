@@ -94,7 +94,7 @@ object AutoBook {
         }
 
         try {
-            val r = McpClient(url = McpConfig.url(App.get()), token = McpConfig.token(App.get())).callTool("add_bill", args)
+            val r = McpClient(baseUrl = McpConfig.url(App.get()), token = McpConfig.token(App.get())).callTool("add_bill", args)
             if (r.optBoolean("success", false)) {
                 val realAcct = r.optString("account").takeIf { it.isNotBlank() && it != "null" } ?: acct
                 lastResult = "✓ ¥${m.amount} → $cat / $realAcct"
@@ -122,7 +122,7 @@ object AutoBook {
                 put("account", acct)
                 put("remark", (m.product + " · " + m.merchant).trim(' ', '·').take(120))
             }
-            McpClient(url = McpConfig.url(App.get()), token = McpConfig.token(App.get())).callTool("add_bill", args)
+            McpClient(baseUrl = McpConfig.url(App.get()), token = McpConfig.token(App.get())).callTool("add_bill", args)
         }
         pendingCount = PendingStore.size()
         return n

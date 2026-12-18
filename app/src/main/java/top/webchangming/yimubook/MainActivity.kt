@@ -57,7 +57,7 @@ fun MainScreen(activity: MainActivity) {
     var pending by remember { mutableStateOf(AutoBook.pendingCount) }
 
     fun probe() = scope.launch {
-        val r = withContext(Dispatchers.IO) { McpClient(url = McpConfig.url(activity), token = McpConfig.token(activity)).probe() }
+        val r = withContext(Dispatchers.IO) { McpClient(baseUrl = McpConfig.url(activity), token = McpConfig.token(activity)).probe() }
         mcpOk = r.ok
         mcpMsg = r.message.lineSequence().firstOrNull() ?: ""
         if (r.ok) withContext(Dispatchers.IO) { AutoBook.flushPending() }
