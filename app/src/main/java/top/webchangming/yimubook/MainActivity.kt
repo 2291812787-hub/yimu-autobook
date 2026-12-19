@@ -51,10 +51,14 @@ fun MainScreen(activity: MainActivity) {
     var granted by remember { mutableStateOf(notifAccess(activity)) }
     var a11yOn by remember { mutableStateOf(a11yEnabled(activity)) }
     var a11yHits by remember { mutableStateOf(ScreenReaderService.hitCount) }
+    var a11yLast by remember { mutableStateOf(ScreenReaderService.lastDetailText) }
     var lastResult by remember { mutableStateOf(AutoBook.lastResult) }
     var detail by remember { mutableStateOf(AutoBook.lastDetail) }
     var signals by remember { mutableStateOf(listOf<String>()) }
     var pending by remember { mutableStateOf(AutoBook.pendingCount) }
+    var scanStatus by remember { mutableStateOf(OrderScanner.lastStatus) }
+    var scanFiles by remember { mutableStateOf(0) }
+    var written by remember { mutableStateOf(0) }
 
     fun probe() = scope.launch {
         mcpMsg = "探测中…"
@@ -74,15 +78,20 @@ fun MainScreen(activity: MainActivity) {
     }
 
     LaunchedEffect(Unit) {
+        OrderScanner.start()
         probe()
         while (true) {
             granted = notifAccess(activity)
             a11yOn = a11yEnabled(activity)
             a11yHits = ScreenReaderService.hitCount
+            a11yLast = ScreenReaderService.lastDetailText
             lastResult = AutoBook.lastResult
             detail = AutoBook.lastDetail
             signals = BillListenerService.recent.toList()
             pending = AutoBook.pendingCount
+            scanStatus = OrderScanner.lastStatus
+            scanFiles = OrderScanner.scannedFiles
+            written = AutoBook.writtenCount
             delay(1500)
         }
     }
@@ -93,7 +102,7 @@ fun MainScreen(activity: MainActivity) {
         Modifier.fillMaxSize().padding(18.dp).verticalScroll(rememberScrollState())
     ) {
         Text("一木自动记账", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text("三路信号融合 · 截图+支付通知+银行短信", fontSize = 11.sp, color = c.onSurfaceVariant)
+        Text("拼多多订单扫描 · 读缓存，不用截图不用 OCR", fontSize = 11.sp, color = c.onSurfaceVariant)
         Spacer(Modifier.height(14.dp))
 
         // MCP
@@ -165,8 +174,11 @@ fun MainScreen(activity: MainActivity) {
         // 无障碍读屏（主路径）
         StatusCard(
             title = if (a11yOn) "✓ 读屏服务已开启（主路径）" else "✗ 读屏服务未开启",
-            sub = if (ScreenReaderService.running)
-                "监听中 · 命中 $a11yHits 次" else "未运行",
+            sub = if (ScreenReaderService.running) {
+                if (a11yLast.isNotBlank())
+                    "监听中 · 命中 $a11yHits 次\n最后识别: $a11yLast"
+                else "监听中 · 命中 $a11yHits 次"
+            } else "未运行",
             color = if (a11yOn) c.secondaryContainer else c.errorContainer
         ) {
             if (!a11yOn) Button(onClick = {
@@ -175,6 +187,17 @@ fun MainScreen(activity: MainActivity) {
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
             }) { Text("去开启") }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // 订单扫描（主链路）
+        StatusCard(
+            title = if (scanFiles > 0) "✓ 订单扫描运行中" else "… 订单扫描待启动",
+            sub = "$scanStatus\n已记账 $written 笔" + if (pending > 0) " · 暂存 $pending 笔" else "",
+            color = if (scanFiles > 0) c.secondaryContainer else c.errorContainer
+        ) {
+            Text("扫描拼多多订单缓存，付款成功自动记账", fontSize = 10.sp)
         }
 
         Spacer(Modifier.height(10.dp))

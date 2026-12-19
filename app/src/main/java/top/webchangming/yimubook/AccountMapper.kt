@@ -22,6 +22,19 @@ object AccountMapper {
         "1234" to "招商银行"
     )
 
+    /**
+     * 电商默认账户：订单缓存里没有卡号，
+     * 只能按用户设定的默认卡落账（可在 App 内修改）。
+     */
+    @Volatile
+    var defaultCard: String = "平安银行信用卡"
+
+    /** 电商平台 → 默认账户 */
+    fun defaultFor(merchant: String): String {
+        val acc = defaultCard
+        return if (acc in knownAccounts) acc else ""
+    }
+
     /** 银行名 → 账户名 */
     private val bankMap = mapOf(
         "平安" to "平安银行信用卡",
@@ -52,6 +65,7 @@ object AccountMapper {
         // 3) 渠道关键词
         val text = accountHint + " " + rawText
         when {
+            text.contains("零钱") -> return "微信钱包".takeIf { it in knownAccounts } ?: ""
             text.contains("花呗") -> return "花呗".takeIf { it in knownAccounts } ?: ""
             text.contains("微信") -> return "微信钱包".takeIf { it in knownAccounts } ?: ""
             text.contains("支付宝") -> return "支付宝".takeIf { it in knownAccounts } ?: ""

@@ -2,176 +2,187 @@ package top.webchangming.yimubook
 
 import android.util.Log
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * 账单汇聚与落账。
+ * 账单落账中枢。
  *
- * 主路径：无障碍读屏（节点文本，准确、无 OCR 误差）
- * 辅路径：通知（商户/账户）+ 银行短信（金额最权威）
+ * 目前主链路：拼多多订单扫描（缓存明文，最可靠）
+ * 辅助链路：通知 / 账单详情页读屏 / 银行短信
  */
 object AutoBook {
 
     private const val TAG = "YimuAutoBook"
-    private const val WINDOW_SEC = 6L
-    private const val COOLDOWN_MS = 8_000L
 
     @Volatile var lastResult: String = "尚未触发"
     @Volatile var lastDetail: String = ""
     @Volatile var pendingCount: Int = 0
+    @Volatile var writtenCount: Int = 0
 
     private val sched = Executors.newSingleThreadScheduledExecutor()
-    private val lastFire = AtomicLong(0)
+    private val lastNotifyAt = AtomicLong(0)
 
-    /** 无障碍读到付款页 */
-    fun onScreenText(pkg: String, texts: List<String>) {
-        val now = System.currentTimeMillis()
-        if (now - lastFire.get() < COOLDOWN_MS) return
-        lastFire.set(now)
+    private val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA)
 
-        val parsed = NodeParser.parse(pkg, texts) ?: return
-        if (parsed.amount <= 0) return
+    /** 订单扫描发现的新订单 */
+    fun onOrder(amount: Double, merchant: String, product: String, orderSn: String, timeMs: Long) {
+        if (amount <= 0) return
 
-        val sig = BillFusion.Signal(
-            source = "screen",
-            amount = parsed.amount,
-            merchant = parsed.merchant,
-            product = parsed.product,
-            type = parsed.type,
-            raw = texts.take(40).joinToString(" | ")
-        )
-        lastResult = "读屏 ¥${parsed.amount} ${parsed.merchant}"
-        lastDetail = "商品: ${parsed.product.ifBlank { "(未识别)" }}\n包名: $pkg"
+        val cat = Category.pickFromText(product)
+        val acct = AccountMapper.defaultFor(merchant)
 
-        val merged = BillFusion.add(sig)
-        if (merged != null) settle(merged) else scheduleFlush()
-    }
-
-    /** 通知提供的信号 */
-    fun onNotificationSignal(sig: BillFusion.Signal) {
-        val merged = BillFusion.add(sig)
-        if (merged != null) settle(merged) else scheduleFlush()
-    }
-
-    private fun scheduleFlush() {
-        sched.schedule({
-            BillFusion.flush()?.let { m ->
-                if (m.sources.contains("screen") || m.sources.size >= 2) settle(m)
-            }
-        }, WINDOW_SEC, TimeUnit.SECONDS)
-    }
-
-    private fun settle(m: BillFusion.Merged) {
-        if (m.amount <= 0) return
-
-        val cat = Category.pick(m)
-        val acct = AccountMapper.resolve(m.channel, m.raw)
-
-        // 账户找不到就暂存，绝不写无账户账单
         if (acct.isBlank()) {
-            PendingStore.add(m, cat)
-            pendingCount = PendingStore.size()
-            lastResult = "已识别 ¥${m.amount}，账户未匹配 → 暂存"
-            lastDetail = "商品: ${m.product.ifBlank { "(无)" }}\n" +
-                    "渠道: ${m.channel.ifBlank { "(未知)" }}\n需补充尾号映射"
+            lastResult = "已识别 ¥$amount，未设默认账户 → 暂存"
+            lastDetail = "商品: $product\n订单: $orderSn\n需在设置里指定默认银行卡"
+            PendingOrderStore.add(amount, merchant, product, orderSn, timeMs, cat)
+            pendingCount = PendingOrderStore.size()
             return
         }
 
-        val remark = buildString {
-            if (m.product.isNotBlank()) append(m.product)
-            if (m.channel.isNotBlank()) { if (isNotEmpty()) append(" · "); append(m.channel) }
-            if (isEmpty() && m.merchant.isNotBlank()) append(m.merchant)
-        }.take(120)
-
         val args = JSONObject().apply {
-            put("amount", m.amount)
-            put("type", m.type)
+            put("amount", amount)
+            put("type", "expense")
             put("category", cat)
             put("account", acct)
-            put("remark", remark)
+            put("remark", "$product · 单号${orderSn.takeLast(8)}".take(120))
+            put("time", fmt.format(Date(timeMs)))
         }
 
         try {
-            val r = McpClient(baseUrl = McpConfig.url(App.get()), token = McpConfig.token(App.get())).callTool("add_bill", args)
+            val r = McpClient(baseUrl = McpConfig.url(App.get()), token = McpConfig.token(App.get()))
+                .callTool("add_bill", args)
             if (r.optBoolean("success", false)) {
-                val realAcct = r.optString("account").takeIf { it.isNotBlank() && it != "null" } ?: acct
-                lastResult = "✓ ¥${m.amount} → $cat / $realAcct"
-                lastDetail = "商品: ${m.product.ifBlank { "(无)" }}\n" +
-                        "商户: ${m.merchant.ifBlank { "(无)" }}\n" +
-                        "账户: $realAcct\n来源: ${m.sources.joinToString("+")}"
+                val real = r.optString("account").takeIf { it.isNotBlank() && it != "null" } ?: acct
+                writtenCount++
+                lastResult = "✓ ¥$amount → $cat / $real"
+                lastDetail = "商品: $product\n订单: $orderSn\n时间: ${fmt.format(Date(timeMs))}"
+                Log.i(TAG, "written $amount $product")
             } else {
                 lastResult = "写入被拒: ${r.optString("message").take(80)}"
+                lastDetail = "订单: $orderSn"
             }
         } catch (e: Exception) {
-            PendingStore.add(m, cat)
-            pendingCount = PendingStore.size()
+            PendingOrderStore.add(amount, merchant, product, orderSn, timeMs, cat)
+            pendingCount = PendingOrderStore.size()
             lastResult = "已暂存（${e.javaClass.simpleName}）"
+            lastDetail = "商品: $product\n订单: $orderSn"
+        }
+    }
+
+    /** 通知信号：暂只记录，落账以订单扫描为准 */
+    fun onNotificationSignal(sig: BillFusion.Signal) {
+        pendingCount = PendingOrderStore.size()
+    }
+
+    /** 账单详情页识别（支付宝/微信账单页） */
+    fun onDetail(pkg: String, d: DetailParser.Detail) {
+        val now = System.currentTimeMillis()
+        if (now - lastNotifyAt.get() < 3000) return
+        lastNotifyAt.set(now)
+
+        val acct = AccountMapper.resolve(d.channel, d.channel + " " + d.merchant)
+            .ifBlank { NoticeExtractor.extractAccount(d.channel, pkg) }
+        if (acct.isBlank()) {
+            lastResult = "详情 ¥${d.amount}，账户未匹配"
+            lastDetail = "商户: ${d.merchant}\n商品: ${d.product}\n渠道: ${d.channel.ifBlank { "(无)" }}"
+            return
+        }
+
+        val cat = Category.pickFromText("${d.product} ${d.merchant}")
+        val args = JSONObject().apply {
+            put("amount", d.amount)
+            put("type", d.type)
+            put("category", cat)
+            put("account", acct)
+            put("remark", listOf(d.product, d.merchant).filter { it.isNotBlank() }
+                .distinct().joinToString(" · ").take(120))
+        }
+        try {
+            val r = McpClient(baseUrl = McpConfig.url(App.get()), token = McpConfig.token(App.get()))
+                .callTool("add_bill", args)
+            if (r.optBoolean("success", false)) {
+                writtenCount++
+                lastResult = "✓ 详情 ¥${d.amount} → $cat / $acct"
+                lastDetail = "商户: ${d.merchant}\n商品: ${d.product}"
+            } else {
+                lastResult = "被拒: ${r.optString("message").take(70)}"
+            }
+        } catch (e: Exception) {
+            lastResult = "详情暂存（${e.javaClass.simpleName}）"
         }
     }
 
     fun flushPending(): Int {
-        val n = PendingStore.drain { m, cat ->
-            val acct = AccountMapper.resolve(m.channel, m.raw)
-            if (acct.isBlank()) return@drain JSONObject().put("success", false)
+        var n = 0
+        for (p in PendingOrderStore.all()) {
+            val acct = AccountMapper.defaultFor(p.merchant)
+            if (acct.isBlank()) continue
             val args = JSONObject().apply {
-                put("amount", m.amount)
-                put("type", m.type)
-                put("category", cat)
+                put("amount", p.amount)
+                put("type", "expense")
+                put("category", p.category)
                 put("account", acct)
-                put("remark", (m.product + " · " + m.merchant).trim(' ', '·').take(120))
+                put("remark", "${p.product} · 单号${p.orderSn.takeLast(8)}".take(120))
+                put("time", fmt.format(Date(p.timeMs)))
             }
-            McpClient(baseUrl = McpConfig.url(App.get()), token = McpConfig.token(App.get())).callTool("add_bill", args)
+            try {
+                val r = McpClient(baseUrl = McpConfig.url(App.get()), token = McpConfig.token(App.get()))
+                    .callTool("add_bill", args)
+                if (r.optBoolean("success", false)) {
+                    PendingOrderStore.remove(p.orderSn); n++
+                }
+            } catch (_: Exception) { break }
         }
-        pendingCount = PendingStore.size()
+        pendingCount = PendingOrderStore.size()
         return n
     }
 }
 
-/** 分类推断：按商品名/商户关键词映射到一木已有分类 */
+/** 分类推断 */
 object Category {
     private val map = listOf(
-        Regex("纸|纸巾|洗衣|清洁|日用品|垃圾袋|洞洞板|收纳|置物") to "生活/日用",
+        Regex("纸巾|厕纸|卫生纸|洗衣|清洁|垃圾袋|收纳|置物架|挂钩|托盘|洞洞板|配件|固定器|理线|卡扣") to "生活/日用",
         Regex("餐|饭|外卖|奶茶|咖啡|水果|零食|火锅|烧烤") to "食品餐饮",
         Regex("衣|裤|鞋|帽|护肤|洗发|化妆|美妆") to "服饰/个护",
         Regex("书|文具|课程|教程|学费|打印") to "文体/教育",
         Regex("药|医院|挂号|保健|口罩|体检") to "医疗保健",
-        Regex("手机|耳机|电脑|充电|电器|数据线|键盘|平板") to "设备/设施",
+        Regex("手机|耳机|电脑|充电|电器|数据线|键盘|平板|Apple Watch|充电器") to "设备/设施",
         Regex("打车|地铁|公交|加油|停车|高铁|机票|滴滴") to "出行交通",
-        Regex("猫|狗|宠物|猫粮|狗粮") to "养宠",
+        Regex("猫|狗|宠物|兔|鸟粮|兔砂|尿砂") to "养宠",
         Regex("健身|羽毛球|球拍|运动|瑜伽") to "运动健康",
-        Regex("电影|游戏|玩具|茶|香|桌游") to "休闲娱乐",
+        Regex("玩具|积木|手办|盲盒|乐高|磁力片|拼装") to "休闲娱乐",
         Regex("话费|会员|充值|流量|视频会员|订阅") to "应用/充值",
-        Regex("电费|水费|物业|网费|燃气") to "住房/物业",
+        Regex("电费|水费|物业|网费|燃气|电热毯|电褥") to "住房/物业",
         Regex("礼物|红包|送礼|人情") to "送礼人情"
     )
 
-    fun pick(m: BillFusion.Merged): String {
-        if (m.type == "income") return "营收"
-        val text = "${m.product} ${m.merchant} ${m.raw}"
-        return map.firstOrNull { it.first.containsMatchIn(text) }?.second ?: "生活/日用"
-    }
+    fun pickFromText(text: String): String =
+        map.firstOrNull { it.first.containsMatchIn(text) }?.second ?: "生活/日用"
 }
 
-/** 暂存队列：账户没匹配上或断网时先存，绝不写空账户账单 */
-object PendingStore {
-    private val items = mutableListOf<Pair<BillFusion.Merged, String>>()
+data class PendingOrder(
+    val amount: Double,
+    val merchant: String,
+    val product: String,
+    val orderSn: String,
+    val timeMs: Long,
+    val category: String
+)
 
-    @Synchronized fun add(m: BillFusion.Merged, cat: String) { items.add(m to cat) }
-    @Synchronized fun size() = items.size
+/** 账户未匹配时暂存的订单 */
+object PendingOrderStore {
+    private val items = mutableListOf<PendingOrder>()
 
-    @Synchronized
-    fun drain(writer: (BillFusion.Merged, String) -> JSONObject): Int {
-        var n = 0
-        val it = items.iterator()
-        while (it.hasNext()) {
-            val (m, cat) = it.next()
-            try {
-                val r = writer(m, cat)
-                if (r.optBoolean("success", false)) { it.remove(); n++ } else break
-            } catch (_: Exception) { break }
-        }
-        return n
+    @Synchronized fun add(a: Double, m: String, p: String, sn: String, t: Long, c: String) {
+        if (items.any { it.orderSn == sn }) return
+        items.add(PendingOrder(a, m, p, sn, t, c))
     }
+    @Synchronized fun remove(sn: String) { items.removeAll { it.orderSn == sn } }
+    @Synchronized fun all() = items.toList()
+    @Synchronized fun size() = items.size
 }
