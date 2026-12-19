@@ -12,8 +12,8 @@ android {
         applicationId = "top.webchangming.yimubook"
         minSdk = 26
         targetSdk = 34
-        versionCode = 20
-        versionName = "2.0-pdd"
+        versionCode = 21
+        versionName = "2.1-fixed-sign"
 
         // 从 CI secret 注入，不进代码库
         val mcpUrl = System.getenv("MCP_URL") ?: "http://192.168.31.226:8067/mcp"
@@ -22,9 +22,22 @@ android {
         buildConfigField("String", "MCP_TOKEN", "\"$mcpToken\"")
     }
 
+    signingConfigs {
+        create("fixed") {
+            storeFile = file("yimu.jks")
+            storePassword = "yimu2026"
+            keyAlias = "yimu"
+            keyPassword = "yimu2026"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("fixed")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("fixed")
         }
     }
     compileOptions {
