@@ -9,7 +9,7 @@ import java.util.concurrent.TimeUnit
 /**
  * 拼多多订单扫描器。
  *
- * 实测确认的数据结构（cache/pdd_cache/*.0，明文 JSON）：
+ * 实测确认的数据结构（cache/pdd_cache 下的 .0 文件，明文 JSON）：
  *   display_amount        金额，单位分
  *   pay_status            2=已付款 0=待支付 4=已退款
  *   order_status_prompt   "拼单成功，打包中" / "退款成功"
