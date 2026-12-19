@@ -38,11 +38,14 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: List sources
+        run: ls -la app/src/main/java/top/webchangming/yimubook/
+
       - name: Build debug APK
         env:
           MCP_URL: ${{ secrets.MCP_URL }}
           MCP_TOKEN: ${{ secrets.MCP_TOKEN }}
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: gradle clean assembleDebug --no-daemon --stacktrace
 
       - name: Unit tests
         run: gradle testDebugUnitTest --no-daemon --stacktrace
