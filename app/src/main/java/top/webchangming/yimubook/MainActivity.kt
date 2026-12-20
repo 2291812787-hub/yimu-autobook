@@ -102,7 +102,7 @@ fun MainScreen(activity: MainActivity) {
         Modifier.fillMaxSize().padding(18.dp).verticalScroll(rememberScrollState())
     ) {
         Text("一木自动记账", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text("拼多多订单扫描 · 读缓存，不用截图不用 OCR", fontSize = 11.sp, color = c.onSurfaceVariant)
+        Text("无障碍识别 · 淘宝收银台 / 订单页", fontSize = 11.sp, color = c.onSurfaceVariant)
         Spacer(Modifier.height(14.dp))
 
         // MCP
@@ -193,11 +193,11 @@ fun MainScreen(activity: MainActivity) {
 
         // 订单扫描（主链路）
         StatusCard(
-            title = if (scanFiles > 0) "✓ 订单扫描运行中" else "… 订单扫描待启动",
-            sub = "$scanStatus\n已记账 $written 笔" + if (pending > 0) " · 暂存 $pending 笔" else "",
+            title = if (a11yOn) "✓ 无障碍识别已就绪" else "✗ 无障碍未开启",
+            sub = "已记账 $written 笔"
             color = if (scanFiles > 0) c.secondaryContainer else c.errorContainer
         ) {
-            Text("扫描拼多多订单缓存，付款成功自动记账", fontSize = 10.sp)
+            Text("淘宝收银台自动识别金额与银行卡，付款后写入一木", fontSize = 10.sp)
         }
 
         Spacer(Modifier.height(10.dp))
@@ -226,7 +226,7 @@ fun MainScreen(activity: MainActivity) {
         Text("信号流水 (${signals.size})", fontSize = 14.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(6.dp))
         if (signals.isEmpty()) {
-            Text("等待付款…\n去拼多多用银行卡付一笔试试", fontSize = 12.sp, color = c.onSurfaceVariant)
+            Text("等待支付…\n去淘宝下单，停在确认支付页面", fontSize = 12.sp, color = c.onSurfaceVariant)
         } else {
             signals.take(15).forEach {
                 Text("· $it", fontSize = 12.sp, fontFamily = FontFamily.Monospace)

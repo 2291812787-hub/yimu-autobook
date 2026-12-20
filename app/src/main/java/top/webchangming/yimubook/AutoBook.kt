@@ -89,36 +89,39 @@ object AutoBook {
         lastCashier = now
         lastCashierAmount = amount
 
-        val cat = "生活/日用"
-        val acct = account.ifBlank { AccountMapper.defaultFor("淘宝") }
         lastResult = "淘宝收银台 ¥$amount"
-        lastDetail = "账户: ${acct.ifBlank { "(未识别)" }}"
+        lastDetail = "账户: ${account.ifBlank { "(未识别)" }}"
 
-        if (acct.isBlank()) {
-            lastResult = "淘宝 ¥$amount，账户未识别 → 跳过"
-            return
-        }
-
-        val args = JSONObject().apply {
-            put("amount", amount)
-            put("type", "expense")
-            put("category", cat)
-            put("account", acct)
-            put("remark", "淘宝订单")
-            put("time", fmt.format(Date()))
-        }
-        try {
-            val r = McpClient(baseUrl = McpConfig.url(App.get()), token = McpConfig.token(App.get()))
-                .callTool("add_bill", args)
-            if (r.optBoolean("success", false)) {
-                writtenCount++
-                lastResult = "✓ 淘宝 ¥$amount → $cat / $acct"
-                lastDetail += "\n✅ 已写入一木"
-            } else {
-                lastResult = "被拒: ${r.optString("message").take(60)}"
+        // 网络请求不能在主线程，放到后台
+        sched.execute {
+            val cat = "生活/日用"
+            val acct = account.ifBlank { AccountMapper.defaultFor("淘宝") }
+            if (acct.isBlank()) {
+                lastResult = "淘宝 ¥$amount，账户未识别 → 跳过"
+                return@execute
             }
-        } catch (e: Exception) {
-            lastResult = "写入失败: ${e.javaClass.simpleName}"
+            val args = JSONObject().apply {
+                put("amount", amount)
+                put("type", "expense")
+                put("category", cat)
+                put("account", acct)
+                put("remark", "淘宝订单")
+                put("time", fmt.format(Date()))
+            }
+            try {
+                val r = McpClient(baseUrl = McpConfig.url(App.get()), token = McpConfig.token(App.get()))
+                    .callTool("add_bill", args)
+                if (r.optBoolean("success", false)) {
+                    writtenCount++
+                    lastResult = "✓ 淘宝 ¥$amount → $cat / $acct"
+                    lastDetail = "账户: $acct\n✅ 已写入一木"
+                } else {
+                    lastResult = "被拒: ${r.optString("message").take(60)}"
+                }
+            } catch (e: Exception) {
+                lastResult = "写入失败: ${e.javaClass.simpleName}"
+                lastDetail = "账户: $acct\n${e.message?.take(80)}"
+            }
         }
     }
 
