@@ -8,9 +8,27 @@ import android.content.Context
  * 在 Manifests 的 application 里注册。
  */
 class App : Application() {
+
+    /** 悬浮球实例（全局单例） */
+    var ball: FloatBall? = null
+        private set
+
     override fun onCreate() {
         super.onCreate()
         instance = this
+        // 启动悬浮球（如果之前开启过）
+        if (getSharedPreferences("ball", MODE_PRIVATE).getBoolean("on", true)) {
+            runCatching { startBall() }
+        }
+    }
+
+    fun startBall() {
+        ball = FloatBall(this).also { it.show() }
+    }
+
+    fun stopBall() {
+        ball?.destroy()
+        ball = null
     }
 
     companion object {

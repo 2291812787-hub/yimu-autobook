@@ -52,6 +52,7 @@ fun MainScreen(activity: MainActivity) {
     var a11yOn by remember { mutableStateOf(a11yEnabled(activity)) }
     var a11yHits by remember { mutableStateOf(ScreenReaderService.hitCount) }
     var a11yLast by remember { mutableStateOf(ScreenReaderService.lastDetailText) }
+    var scanRes by remember { mutableStateOf(ScanAction.lastResult) }
     var lastResult by remember { mutableStateOf(AutoBook.lastResult) }
     var detail by remember { mutableStateOf(AutoBook.lastDetail) }
     var signals by remember { mutableStateOf(listOf<String>()) }
@@ -78,6 +79,10 @@ fun MainScreen(activity: MainActivity) {
     }
 
     LaunchedEffect(Unit) {
+        // 确保悬浮球在运行时存在
+        (activity.application as? App)?.let { app ->
+            if (app.ball == null) runCatching { app.startBall() }
+        }
         OrderScanner.start()
         probe()
         while (true) {
@@ -85,6 +90,7 @@ fun MainScreen(activity: MainActivity) {
             a11yOn = a11yEnabled(activity)
             a11yHits = ScreenReaderService.hitCount
             a11yLast = ScreenReaderService.lastDetailText
+            scanRes = ScanAction.lastResult
             lastResult = AutoBook.lastResult
             detail = AutoBook.lastDetail
             signals = BillListenerService.recent.toList()
@@ -198,6 +204,24 @@ fun MainScreen(activity: MainActivity) {
             color = if (a11yOn) c.secondaryContainer else c.errorContainer
         ) {
             Text("淘宝收银台自动识别金额与银行卡，付款后写入一木", fontSize = 10.sp)
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // 悬浮球 / AI 识屏
+        var ballOn by remember { mutableStateOf(activity.getSharedPreferences("ball", 0).getBoolean("on", true)) }
+
+        StatusCard(
+            title = if (ballOn) "✓ 悬浮球已开启（AI 兜底）" else "悬浮球已关闭",
+            sub = "屏幕边缘的小圆点 · 点一下识屏记账\n$scanRes",
+            color = if (ballOn) c.tertiaryContainer else c.surfaceVariant
+        ) {
+            Button(onClick = {
+                val app = activity.application as? App
+                if (ballOn) { app?.stopBall() } else { app?.startBall() }
+                ballOn = !ballOn
+                activity.getSharedPreferences("ball", 0).edit().putBoolean("on", ballOn).apply()
+            }) { Text(if (ballOn) "关闭悬浮球" else "开启悬浮球") }
         }
 
         Spacer(Modifier.height(10.dp))
