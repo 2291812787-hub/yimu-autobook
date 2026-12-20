@@ -38,9 +38,9 @@ class FloatBall(private val ctx: Context) {
     private var startY = 0
 
     companion object {
-        private const val DOT_SIZE = 22      // 收起时的直径 dp（含触摸区域）
-        private const val VISIBLE = 9        // 实际可见圆点直径 dp
-        private const val MARGIN_EDGE = 2    // 距离屏幕边缘
+        private const val DOT_SIZE = 44      // 收起时的触摸区域 dp
+        private const val VISIBLE = 26       // 实际可见圆点直径 dp
+        private const val MARGIN_EDGE = 2
     }
 
     fun show() {
@@ -48,6 +48,7 @@ class FloatBall(private val ctx: Context) {
         val density = ctx.resources.displayMetrics.density
         val size = (DOT_SIZE * density).toInt()
         val screenH = ctx.resources.displayMetrics.heightPixels
+        val screenW = ctx.resources.displayMetrics.widthPixels
 
         val p = WindowManager.LayoutParams(
             size, size,
@@ -59,22 +60,36 @@ class FloatBall(private val ctx: Context) {
             android.graphics.PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 0
+            // 靠右边缘，留 2dp 空隙，避免整个球被裁掉
+            x = screenW - size - (2 * density).toInt()
             y = screenH / 2
         }
         params = p
 
         val dot = object : View(ctx) {
-            private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#FFB300")
-                alpha = 190
+                alpha = 235
+            }
+            private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                style = Paint.Style.STROKE
+                strokeWidth = 2.5f * density
+                alpha = 220
+            }
+            private val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 13f * density
+                textAlign = Paint.Align.CENTER
             }
 
             override fun onDraw(canvas: Canvas) {
                 val r = (VISIBLE * density) / 2f
-                val cx = 1 + r  // 靠左贴边
+                val cx = width / 2f
                 val cy = height / 2f
-                canvas.drawCircle(cx, cy, r, paint)
+                canvas.drawCircle(cx, cy, r, fill)
+                canvas.drawCircle(cx, cy, r, ring)
+                canvas.drawText("记", cx, cy + 4.5f * density, glyph)
             }
         }
 
@@ -151,7 +166,8 @@ class FloatBall(private val ctx: Context) {
             android.graphics.PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (4 * density).toInt()
+            val sw = ctx.resources.displayMetrics.widthPixels
+            x = sw - w - (10 * density).toInt()
             y = p.y
         }
 
