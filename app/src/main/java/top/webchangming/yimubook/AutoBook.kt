@@ -79,6 +79,58 @@ object AutoBook {
         pendingCount = PendingOrderStore.size()
     }
 
+    /** 淘宝收银台：拿到金额和账户，先记下（商品名后面补） */
+    fun onTaobaoCashier(amount: Double, account: String) {
+        if (amount <= 0) return
+        val now = System.currentTimeMillis()
+        // 5 分钟内同金额不重复记（防止刷新重复触发）
+        if (lastCashier > 0 && now - lastCashier < 300_000 &&
+            kotlin.math.abs(amount - lastCashierAmount) < 0.01) return
+        lastCashier = now
+        lastCashierAmount = amount
+
+        val cat = "生活/日用"
+        val acct = account.ifBlank { AccountMapper.defaultFor("淘宝") }
+        lastResult = "淘宝收银台 ¥$amount"
+        lastDetail = "账户: ${acct.ifBlank { "(未识别)" }}"
+
+        if (acct.isBlank()) {
+            lastResult = "淘宝 ¥$amount，账户未识别 → 跳过"
+            return
+        }
+
+        val args = JSONObject().apply {
+            put("amount", amount)
+            put("type", "expense")
+            put("category", cat)
+            put("account", acct)
+            put("remark", "淘宝订单")
+            put("time", fmt.format(Date()))
+        }
+        try {
+            val r = McpClient(baseUrl = McpConfig.url(App.get()), token = McpConfig.token(App.get()))
+                .callTool("add_bill", args)
+            if (r.optBoolean("success", false)) {
+                writtenCount++
+                lastResult = "✓ 淘宝 ¥$amount → $cat / $acct"
+                lastDetail += "\n✅ 已写入一木"
+            } else {
+                lastResult = "被拒: ${r.optString("message").take(60)}"
+            }
+        } catch (e: Exception) {
+            lastResult = "写入失败: ${e.javaClass.simpleName}"
+        }
+    }
+
+    /** 淘宝订单页：补商品名（如果刚记过同金额就更新备注） */
+    fun onTaobaoOrder(amount: Double, shop: String, product: String, spec: String) {
+        lastResult = "淘宝订单 ¥$amount"
+        lastDetail = "店铺: ${shop.ifBlank { "(无)" }}\n商品: ${product.ifBlank { "(无)" }}"
+    }
+
+    private var lastCashier = 0L
+    private var lastCashierAmount = 0.0
+
     /** 账单详情页识别（支付宝/微信账单页） */
     fun onDetail(pkg: String, d: DetailParser.Detail) {
         val now = System.currentTimeMillis()

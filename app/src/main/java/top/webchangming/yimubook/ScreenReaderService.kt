@@ -72,6 +72,26 @@ class ScreenReaderService : AccessibilityService() {
         val now = System.currentTimeMillis()
         if (now - lastParseAt < MIN_GAP_MS) return
 
+        // ===== 淘宝：收银台 / 订单页 =====
+        if (pkg == "com.taobao.taobao" || pkg == "com.tmall.wireless") {
+            if (TaobaoParser.isCashier(texts)) {
+                lastParseAt = now
+                val c = TaobaoParser.parseCashier(texts) ?: return
+                lastDetailText = "淘宝收银台 ¥${c.amount} ${c.account}"
+                Log.i(TAG, "tb cashier: $lastDetailText")
+                AutoBook.onTaobaoCashier(c.amount, c.account)
+                return
+            }
+            if (TaobaoParser.isOrderPage(texts)) {
+                lastParseAt = now
+                val o = TaobaoParser.parseOrder(texts) ?: return
+                lastDetailText = "淘宝订单 ¥${o.amount} ${o.product.take(20)}"
+                Log.i(TAG, "tb order: $lastDetailText")
+                AutoBook.onTaobaoOrder(o.amount, o.shop, o.product, o.spec)
+                return
+            }
+        }
+
         // 只处理"账单详情页"（字段结构齐全），聊天列表之类直接跳过
         if (!DetailParser.looksLikeDetail(texts)) return
         lastParseAt = now
