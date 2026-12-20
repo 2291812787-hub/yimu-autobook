@@ -194,8 +194,8 @@ fun MainScreen(activity: MainActivity) {
         // 订单扫描（主链路）
         StatusCard(
             title = if (a11yOn) "✓ 无障碍识别已就绪" else "✗ 无障碍未开启",
-            sub = "已记账 $written 笔"
-            color = if (scanFiles > 0) c.secondaryContainer else c.errorContainer
+            sub = "已记账 $written 笔",
+            color = if (a11yOn) c.secondaryContainer else c.errorContainer
         ) {
             Text("淘宝收银台自动识别金额与银行卡，付款后写入一木", fontSize = 10.sp)
         }
