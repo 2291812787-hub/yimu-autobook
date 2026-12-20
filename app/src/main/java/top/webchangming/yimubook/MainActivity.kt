@@ -53,6 +53,7 @@ fun MainScreen(activity: MainActivity) {
     var a11yHits by remember { mutableStateOf(ScreenReaderService.hitCount) }
     var a11yLast by remember { mutableStateOf(ScreenReaderService.lastDetailText) }
     var scanRes by remember { mutableStateOf(ScanAction.lastResult) }
+    var canOverlay by remember { mutableStateOf(android.provider.Settings.canDrawOverlays(activity)) }
     var lastResult by remember { mutableStateOf(AutoBook.lastResult) }
     var detail by remember { mutableStateOf(AutoBook.lastDetail) }
     var signals by remember { mutableStateOf(listOf<String>()) }
@@ -91,6 +92,7 @@ fun MainScreen(activity: MainActivity) {
             a11yHits = ScreenReaderService.hitCount
             a11yLast = ScreenReaderService.lastDetailText
             scanRes = ScanAction.lastResult
+            canOverlay = android.provider.Settings.canDrawOverlays(activity)
             lastResult = AutoBook.lastResult
             detail = AutoBook.lastDetail
             signals = BillListenerService.recent.toList()
@@ -212,16 +214,35 @@ fun MainScreen(activity: MainActivity) {
         var ballOn by remember { mutableStateOf(activity.getSharedPreferences("ball", 0).getBoolean("on", true)) }
 
         StatusCard(
-            title = if (ballOn) "✓ 悬浮球已开启（AI 兜底）" else "悬浮球已关闭",
+            title = when {
+                !canOverlay -> "✗ 缺少悬浮窗权限"
+                ballOn -> "✓ 悬浮球已开启（AI 兜底）"
+                else -> "悬浮球已关闭"
+            },
             sub = "屏幕边缘的小圆点 · 点一下识屏记账\n$scanRes",
-            color = if (ballOn) c.tertiaryContainer else c.surfaceVariant
+            color = when {
+                !canOverlay -> c.errorContainer
+                ballOn -> c.tertiaryContainer
+                else -> c.surfaceVariant
+            }
         ) {
-            Button(onClick = {
-                val app = activity.application as? App
-                if (ballOn) { app?.stopBall() } else { app?.startBall() }
-                ballOn = !ballOn
-                activity.getSharedPreferences("ball", 0).edit().putBoolean("on", ballOn).apply()
-            }) { Text(if (ballOn) "关闭悬浮球" else "开启悬浮球") }
+            if (!canOverlay) {
+                Button(onClick = {
+                    val i = android.content.Intent(
+                        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        android.net.Uri.parse("package:${activity.packageName}"))
+                    activity.startActivity(i)
+                }) { Text("去授权悬浮窗") }
+                Spacer(Modifier.height(4.dp))
+                Text("系统里不会显示这个开关，是因为没声明权限；装上本版后才会出现", fontSize = 10.sp)
+            } else {
+                Button(onClick = {
+                    val app = activity.application as? App
+                    if (ballOn) { app?.stopBall() } else { app?.startBall() }
+                    ballOn = !ballOn
+                    activity.getSharedPreferences("ball", 0).edit().putBoolean("on", ballOn).apply()
+                }) { Text(if (ballOn) "关闭悬浮球" else "开启悬浮球") }
+            }
         }
 
         Spacer(Modifier.height(10.dp))

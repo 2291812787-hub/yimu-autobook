@@ -12,8 +12,8 @@ android {
         applicationId = "top.webchangming.yimubook"
         minSdk = 26
         targetSdk = 34
-        versionCode = 30
-        versionName = "3.0-floatball"
+        versionCode = 31
+        versionName = "3.1-overlay-perm"
 
         // 从 CI secret 注入，不进代码库
         val mcpUrl = System.getenv("MCP_URL") ?: "http://192.168.31.226:8067/mcp"
