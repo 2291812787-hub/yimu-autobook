@@ -13,7 +13,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = 21
-        versionName = "2.1-fixed-sign"
+        versionName = "2.2-taobao"
 
         // 从 CI secret 注入，不进代码库
         val mcpUrl = System.getenv("MCP_URL") ?: "http://192.168.31.226:8067/mcp"
