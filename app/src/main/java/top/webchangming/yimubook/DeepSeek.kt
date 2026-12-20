@@ -35,6 +35,19 @@ object DeepSeek {
         "住房/物业", "送礼人情", "设备/设施", "理财亏损"
     )
 
+    /** 订单状态词，绝不能出现在备注里 */
+    private val STATUS_WORDS = listOf(
+        "待付款", "待发货", "待收货", "已发货", "已签收", "待评价", "待确认收货",
+        "退款", "售后", "确认收货", "交易成功", "已收货", "退货宝", "价保",
+        "假一赔四", "15天价保", "破损包退", "查看物流", "催物流", "更多", "全部订单"
+    )
+
+    fun cleanRemark(text: String): String {
+        var t = text
+        STATUS_WORDS.forEach { w -> t = t.replace(w, "") }
+        return t.replace(Regex("""[,，、\s]+"""), " ").trim()
+    }
+
     fun analyze(screenText: String): Result? {
         val key = DeepSeekKey.get()
         if (key.isBlank()) {
@@ -51,6 +64,11 @@ object DeepSeek {
 3. category 只能从这些里面选：${CATEGORIES.joinToString("、")}
 4. 如果看不出是一笔已经发生的消费，amount 返回 0
 5. account 从文字里找支付方式（如"平安银行信用卡(6116)"填"平安银行信用卡"，"零钱"填"微信钱包"，"花呗"填"花呗"）
+6. merchant 填店铺或商户名（如"芬汀旗舰店"、"美团"、"肯德基"）
+7. remark 只填商品本身，不要带订单状态词
+   ✅ 正确：「德绒保暖背心女款」「小米杂粮馒头」
+   ❌ 错误：「待发货 德绒保暖背心」「已签收,待确认收货 小米馒头」
+   必须剔除这些词：待付款/待发货/待收货/已发货/已签收/待评价/退款/售后/确认收货/交易成功/已收货
 
 界面文字：
 $screenText
@@ -103,8 +121,8 @@ $screenText
                 category = cat,
                 type = o.optString("type", "expense"),
                 account = o.optString("account").take(30),
-                remark = o.optString("remark").ifBlank {
-                    o.optString("merchant").take(30)
+                remark = cleanRemark(o.optString("remark")).ifBlank {
+                    cleanRemark(o.optString("merchant")).take(30)
                 }
             )
         } catch (e: Exception) {

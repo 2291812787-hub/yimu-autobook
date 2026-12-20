@@ -5,6 +5,8 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.Gravity
 import android.view.MotionEvent
@@ -12,22 +14,22 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.graphics.drawable.GradientDrawable
 
 /**
- * 贴边悬浮球 —— AI 识屏记账的触发入口。
+ * 贴边小白条 —— AI 识屏的入口。
  *
- * 设计要点（尽量不碍事）：
- *  - 收起时只露一个 8dp 小圆点，贴在屏幕边缘，半透明
- *  - 点一下展开成两个按钮（识屏 / 关闭）
- *  - 3 秒无操作自动收回
- *  - 可上下拖动
+ * 形态参考用户截图：
+ *   - 平时是一根 8dp 宽、56dp 高的小白条，贴着屏幕右边缘
+ *   - 白底、圆角、中间一道细黄线，低调但找得到
+ *   - 点一下：展开两个按钮（识屏 / 收起），3 秒自动收回
+ *   - 可上下拖动，位置会记住
  */
 class FloatBall(private val ctx: Context) {
 
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private val prefs = ctx.getSharedPreferences("ball_pos", Context.MODE_PRIVATE)
 
-    private var ballView: View? = null
+    private var barView: View? = null
     private var panelView: View? = null
     private var params: WindowManager.LayoutParams? = null
 
@@ -38,20 +40,24 @@ class FloatBall(private val ctx: Context) {
     private var startY = 0
 
     companion object {
-        private const val DOT_SIZE = 44      // 收起时的触摸区域 dp
-        private const val VISIBLE = 26       // 实际可见圆点直径 dp
-        private const val MARGIN_EDGE = 2
+        private const val BAR_W = 10      // 露出宽度 dp
+        private const val BAR_H = 64      // 高度 dp
+        private const val PEEK = 5        // 贴边时露出的那一点 dp
     }
 
     fun show() {
-        if (ballView != null) return
-        val density = ctx.resources.displayMetrics.density
-        val size = (DOT_SIZE * density).toInt()
-        val screenH = ctx.resources.displayMetrics.heightPixels
-        val screenW = ctx.resources.displayMetrics.widthPixels
+        if (barView != null) return
+        val dm = ctx.resources.displayMetrics
+        val density = dm.density
+        val w = (12 * density).toInt()               // touch 区域
+        val h = (BAR_H * density).toInt()
+        val screenW = dm.widthPixels
+        val screenH = dm.heightPixels
+
+        val savedY = prefs.getInt("y", screenH / 3)
 
         val p = WindowManager.LayoutParams(
-            size, size,
+            w, h,
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             else WindowManager.LayoutParams.TYPE_PHONE,
@@ -60,40 +66,40 @@ class FloatBall(private val ctx: Context) {
             android.graphics.PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            // 靠右边缘，留 2dp 空隙，避免整个球被裁掉
-            x = screenW - size - (2 * density).toInt()
-            y = screenH / 2
+            x = screenW - w
+            y = savedY
         }
         params = p
 
-        val dot = object : View(ctx) {
-            private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#FFB300")
+        val bar = object : View(ctx) {
+            private val white = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
                 alpha = 235
             }
-            private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE
-                style = Paint.Style.STROKE
-                strokeWidth = 2.5f * density
-                alpha = 220
-            }
-            private val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.WHITE
-                textSize = 13f * density
-                textAlign = Paint.Align.CENTER
+            private val yellow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#FFC107")
+                alpha = 255
             }
 
             override fun onDraw(canvas: Canvas) {
-                val r = (VISIBLE * density) / 2f
-                val cx = width / 2f
+                val d = resources.displayMetrics.density
+                val left = width - (PEEK * d)          // 只露贴边这一点
+                val r = RectF(left, 0f, width.toFloat(), height.toFloat())
+                val rad = 6f * d
+                canvas.drawRoundRect(r, rad, rad, white)
+
+                // 中间黄线
+                val cx = left + (PEEK * d) / 2f
                 val cy = height / 2f
-                canvas.drawCircle(cx, cy, r, fill)
-                canvas.drawCircle(cx, cy, r, ring)
-                canvas.drawText("记", cx, cy + 4.5f * density, glyph)
+                val half = 14f * d
+                canvas.drawRoundRect(
+                    RectF(cx - d, cy - half, cx + d, cy + half),
+                    d, d, yellow
+                )
             }
         }
 
-        dot.setOnTouchListener { _, e ->
+        bar.setOnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
                     downY = e.rawY
@@ -102,13 +108,14 @@ class FloatBall(private val ctx: Context) {
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dy = (e.rawY - downY).toInt()
-                    val maxY = ctx.resources.displayMetrics.heightPixels - size
+                    val maxY = screenH - h
                     p.y = (startY + dy).coerceIn(0, maxY)
-                    wm.updateViewLayout(dot, p)
+                    wm.updateViewLayout(bar, p)
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    val moved = kotlin.math.abs(e.rawY - downY) > 12
+                    val moved = kotlin.math.abs(e.rawY - downY) > 14
+                    prefs.edit().putInt("y", p.y).apply()
                     if (!moved) toggle()
                     true
                 }
@@ -116,9 +123,9 @@ class FloatBall(private val ctx: Context) {
             }
         }
 
-        ballView = dot
-        runCatching { wm.addView(dot, p) }
-            .onFailure { HookEntryBridge.log("floatball add failed: ${it.message}") }
+        barView = bar
+        runCatching { wm.addView(bar, p) }
+            .onFailure { HookEntryBridge.log("bar add failed: ${it.message}") }
     }
 
     private fun toggle() {
@@ -129,36 +136,33 @@ class FloatBall(private val ctx: Context) {
     private fun expand() {
         if (expanded) return
         expanded = true
-        val density = ctx.resources.displayMetrics.density
+        val d = ctx.resources.displayMetrics.density
         val p = params ?: return
 
-        val panel = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, 0)
-        }
-
-        fun makeBtn(text: String, color: String, onClick: () -> Unit): TextView =
+        fun btn(text: String, bg: String, fg: String, onClick: () -> Unit): TextView =
             TextView(ctx).apply {
                 this.text = text
-                setTextColor(Color.WHITE)
-                textSize = 11f
+                setTextColor(Color.parseColor(fg))
+                textSize = 12f
                 gravity = Gravity.CENTER
-                setPadding(0, (6 * density).toInt(), 0, (6 * density).toInt())
+                val pad = (8 * d).toInt()
+                setPadding(pad, pad, pad, pad)
                 background = GradientDrawable().apply {
-                    setColor(Color.parseColor(color))
-                    cornerRadius = 10 * density
+                    setColor(Color.parseColor(bg))
+                    cornerRadius = 20 * d
                 }
                 setOnClickListener { onClick(); collapse() }
             }
 
-        panel.addView(makeBtn("识屏", "#FF9800") { ScanAction.trigger(ctx) })
-        panel.addView(View(ctx).also {
-            it.layoutParams = LinearLayout.LayoutParams(1, (6 * density).toInt())
-        })
-        panel.addView(makeBtn("藏", "#607D8B") { collapse() })
+        val panel = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(btn("识屏", "#FFFFFF", "#333333") { ScanAction.trigger(ctx) })
+            addView(View(ctx).also { it.layoutParams = LinearLayout.LayoutParams(1, (8 * d).toInt()) })
+            addView(btn("收", "#F5F5F5", "#888888") { collapse() })
+        }
 
-        val w = (56 * density).toInt()
-        val h = (78 * density).toInt()
+        val w = (64 * d).toInt()
+        val h = (86 * d).toInt()
         val pp = WindowManager.LayoutParams(
             w, h,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -166,14 +170,13 @@ class FloatBall(private val ctx: Context) {
             android.graphics.PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            val sw = ctx.resources.displayMetrics.widthPixels
-            x = sw - w - (10 * density).toInt()
+            x = ctx.resources.displayMetrics.widthPixels - w - (6 * d).toInt()
             y = p.y
         }
 
         panelView = panel
         runCatching { wm.addView(panel, pp) }
-        ballView?.visibility = View.GONE
+        barView?.visibility = View.GONE
     }
 
     private fun collapse() {
@@ -181,19 +184,18 @@ class FloatBall(private val ctx: Context) {
         expanded = false
         panelView?.let { runCatching { wm.removeView(it) } }
         panelView = null
-        ballView?.visibility = View.VISIBLE
+        barView?.visibility = View.VISIBLE
     }
 
     fun destroy() {
         collapse()
-        ballView?.let { runCatching { wm.removeView(it) } }
-        ballView = null
+        barView?.let { runCatching { wm.removeView(it) } }
+        barView = null
     }
 
-    fun isShowing() = ballView != null
+    fun isShowing() = barView != null
 }
 
-/** 给悬浮球用的日志桥（模块与 App 都能用） */
 object HookEntryBridge {
     fun log(msg: String) {
         android.util.Log.i("YimuAutoBook", msg)
