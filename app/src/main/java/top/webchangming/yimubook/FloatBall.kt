@@ -64,10 +64,11 @@ class FloatBall(private val ctx: Context) {
         val p = params ?: return
         val v = barView ?: return
         val (sw, sh) = realSize()
-        if (p.x < sw - p.width * 2) {
-            p.x = sw - p.width
-        }
-        if (p.y > sh - p.height) p.y = (sh - p.height).coerceAtLeast(0)
+        // 无条件重新贴右边：折叠屏尺寸变化时 x 可能已超出新宽度
+        p.x = sw - p.width
+        // y 保持在屏幕范围内，保留用户拖动的位置
+        val cy = p.y.coerceIn(0, (sh - p.height).coerceAtLeast(0))
+        p.y = cy
         runCatching { wm.updateViewLayout(v, p) }
         HookEntryBridge.log("snap: sw=$sw x=${p.x} y=${p.y}")
     }
@@ -215,6 +216,12 @@ class FloatBall(private val ctx: Context) {
         panelView?.let { runCatching { wm.removeView(it) } }
         panelView = null
         barView?.visibility = View.VISIBLE
+    }
+
+    fun hide() {
+        collapse()
+        barView?.let { runCatching { wm.removeView(it) } }
+        barView = null
     }
 
     fun destroy() {

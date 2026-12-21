@@ -82,7 +82,7 @@ fun MainScreen(activity: MainActivity) {
     LaunchedEffect(Unit) {
         // 确保悬浮球在运行时存在
         (activity.application as? App)?.let { app ->
-            if (app.ball == null) runCatching { app.startBall() }
+            if (App.ball == null) runCatching { App.startBall() }
         }
         OrderScanner.start()
         probe()
@@ -238,7 +238,7 @@ fun MainScreen(activity: MainActivity) {
             } else {
                 Button(onClick = {
                     val app = activity.application as? App
-                    if (ballOn) { app?.stopBall() } else { app?.startBall() }
+                    if (ballOn) { App.stopBall() } else { App.startBall() }
                     ballOn = !ballOn
                     activity.getSharedPreferences("ball", 0).edit().putBoolean("on", ballOn).apply()
                 }) { Text(if (ballOn) "关闭悬浮球" else "开启悬浮球") }
