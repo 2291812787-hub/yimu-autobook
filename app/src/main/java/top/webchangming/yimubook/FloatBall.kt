@@ -45,14 +45,40 @@ class FloatBall(private val ctx: Context) {
         private const val PEEK = 5        // 贴边时露出的那一点 dp
     }
 
+    /** 拿当前真实屏幕尺寸（折叠屏展开/旋转后 displayMetrics 会滞后） */
+    private fun realSize(): Pair<Int, Int> = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val b = wm.currentWindowMetrics.bounds
+            b.width() to b.height()
+        } else {
+            val dm = ctx.resources.displayMetrics
+            dm.widthPixels to dm.heightPixels
+        }
+    } catch (_: Throwable) {
+        val dm = ctx.resources.displayMetrics
+        dm.widthPixels to dm.heightPixels
+    }
+
+    /** 重新贴到当前屏幕右边缘 */
+    fun snapToEdge() {
+        val p = params ?: return
+        val v = barView ?: return
+        val (sw, sh) = realSize()
+        if (p.x < sw - p.width * 2) {
+            p.x = sw - p.width
+        }
+        if (p.y > sh - p.height) p.y = (sh - p.height).coerceAtLeast(0)
+        runCatching { wm.updateViewLayout(v, p) }
+        HookEntryBridge.log("snap: sw=$sw x=${p.x} y=${p.y}")
+    }
+
     fun show() {
         if (barView != null) return
         val dm = ctx.resources.displayMetrics
         val density = dm.density
         val w = (12 * density).toInt()               // touch 区域
         val h = (BAR_H * density).toInt()
-        val screenW = dm.widthPixels
-        val screenH = dm.heightPixels
+        val (screenW, screenH) = realSize()
 
         val savedY = prefs.getInt("y", screenH / 3)
 
@@ -115,6 +141,10 @@ class FloatBall(private val ctx: Context) {
                 }
                 MotionEvent.ACTION_UP -> {
                     val moved = kotlin.math.abs(e.rawY - downY) > 14
+                    // 松手后吸附回右边缘
+                    val (sw2, _) = realSize()
+                    p.x = sw2 - p.width
+                    runCatching { wm.updateViewLayout(bar, p) }
                     prefs.edit().putInt("y", p.y).apply()
                     if (!moved) toggle()
                     true
@@ -170,7 +200,7 @@ class FloatBall(private val ctx: Context) {
             android.graphics.PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = ctx.resources.displayMetrics.widthPixels - w - (6 * d).toInt()
+            x = realSize().first - w - (6 * d).toInt()
             y = p.y
         }
 

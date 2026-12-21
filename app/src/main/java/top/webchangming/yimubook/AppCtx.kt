@@ -1,6 +1,7 @@
 package top.webchangming.yimubook
 
 import android.app.Application
+import android.content.ComponentCallbacks
 import android.content.Context
 
 /**
@@ -16,6 +17,13 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        // 监听折叠屏展开 / 旋转，让悬浮条重新贴边
+        registerComponentCallbacks(object : ComponentCallbacks {
+            override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+                runCatching { ball?.snapToEdge() }
+            }
+            override fun onLowMemory() { }
+        })
         // 启动悬浮球（如果之前开启过）
         if (getSharedPreferences("ball", MODE_PRIVATE).getBoolean("on", true)) {
             runCatching { startBall() }
