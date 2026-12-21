@@ -46,17 +46,33 @@ class FloatBall(private val ctx: Context) {
     }
 
     /** 拿当前真实屏幕尺寸（折叠屏展开/旋转后 displayMetrics 会滞后） */
-    private fun realSize(): Pair<Int, Int> = try {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val b = wm.currentWindowMetrics.bounds
-            b.width() to b.height()
-        } else {
+    /**
+     * 取当前真实屏幕宽高。
+     * 折叠屏展开瞬间 currentWindowMetrics 可能还没刷新，
+     * 所以同时参考 realSize 与 displayMetrics，取较大的宽度（展开态）。
+     */
+    private fun realSize(): Pair<Int, Int> {
+        var w = 0
+        var h = 0
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val b = wm.currentWindowMetrics.bounds
+                w = b.width(); h = b.height()
+            }
+        } catch (_: Throwable) { }
+        try {
             val dm = ctx.resources.displayMetrics
-            dm.widthPixels to dm.heightPixels
+            // displayMetrics 在折叠时更新更快；宽度取两者较大值覆盖展开态
+            if (dm.widthPixels > 0) {
+                w = maxOf(w, dm.widthPixels)
+                h = maxOf(h, dm.heightPixels)
+            }
+        } catch (_: Throwable) { }
+        if (w <= 0 || h <= 0) {
+            val dm = ctx.resources.displayMetrics
+            w = dm.widthPixels; h = dm.heightPixels
         }
-    } catch (_: Throwable) {
-        val dm = ctx.resources.displayMetrics
-        dm.widthPixels to dm.heightPixels
+        return w to h
     }
 
     /** 重新贴到当前屏幕右边缘 */
@@ -71,6 +87,18 @@ class FloatBall(private val ctx: Context) {
         p.y = cy
         runCatching { wm.updateViewLayout(v, p) }
         HookEntryBridge.log("snap: sw=$sw x=${p.x} y=${p.y}")
+
+        // 系统在尺寸变化后会重新布局窗口，延迟几次再贴一次防止被覆盖
+        for (delay in longArrayOf(120, 400, 900)) {
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                runCatching {
+                    val (sw2, sh2) = realSize()
+                    p.x = sw2 - p.width
+                    p.y = p.y.coerceIn(0, (sh2 - p.height).coerceAtLeast(0))
+                    wm.updateViewLayout(v, p)
+                }
+            }, delay)
+        }
     }
 
     fun show() {

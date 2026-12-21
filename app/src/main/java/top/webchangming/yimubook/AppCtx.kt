@@ -45,7 +45,7 @@ class App : android.app.Application() {
             poller = Thread {
                 while (true) {
                     try {
-                        Thread.sleep(500)
+                        Thread.sleep(300)
                         val ctx = instance ?: continue
                         val (w, h) = realSize(ctx)
                         if (w != lastW || h != lastH) {
@@ -60,13 +60,18 @@ class App : android.app.Application() {
             }.apply { isDaemon = true }.also { it.start() }
         }
 
-        fun realSize(ctx: Context): Pair<Int, Int> = try {
-            val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
-            val b = wm.currentWindowMetrics.bounds
-            b.width() to b.height()
-        } catch (_: Throwable) {
-            val dm = ctx.resources.displayMetrics
-            dm.widthPixels to dm.heightPixels
+        fun realSize(ctx: Context): Pair<Int, Int> {
+            var w = 0; var h = 0
+            try {
+                val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+                val b = wm.currentWindowMetrics.bounds
+                w = b.width(); h = b.height()
+            } catch (_: Throwable) { }
+            try {
+                val dm = ctx.resources.displayMetrics
+                w = maxOf(w, dm.widthPixels); h = maxOf(h, dm.heightPixels)
+            } catch (_: Throwable) { }
+            return w to h
         }
     }
 }
