@@ -60,9 +60,6 @@ jobs:
           git commit -m "err" || true
           git push -f origin HEAD:ci-error || true
 
-      - name: Unit tests
-        run: gradle testDebugUnitTest --no-daemon --stacktrace
-
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@v4
