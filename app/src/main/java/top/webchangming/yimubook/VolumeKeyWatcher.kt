@@ -1,20 +1,23 @@
 package top.webchangming.yimubook
 
 import android.util.Log
-import java.io.DataInputStream
 import java.io.File
-import java.io.FileInputStream
+import java.io.InputStream
 import kotlin.concurrent.thread
 
 /**
  * 音量键监听 —— 双击音量减键触发识屏。
  *
- * 原理（已实测）：
- *   /dev/input/event2 (volumedown) 权限 crw-rw-rw-，任何进程都能读。
- *   每个事件 24 字节：timeval(16) + type(2) + code(2) + value(4)
- *   code=114 (KEY_VOLUMEDOWN)，value=1 按下 / 0 松开
+ * 关键：普通 App 受 SELinux 限制读不了 /dev/input/*，
+ * 所以通过 su 起一个 cat 进程，把事件流读进来。
  *
- * 只监听不拦截：音量调节功能完全不受影响。
+ * 事件格式（实测确认，24 字节一个）：
+ *   0-15  timeval
+ *   16-17 type   (1 = EV_KEY)
+ *   18-19 code   (114 = KEY_VOLUMEDOWN)
+ *   20-23 value  (1 按下 / 0 松开)
+ *
+ * 只监听不拦截：音量调节照常工作。
  */
 object VolumeKeyWatcher {
 
@@ -22,8 +25,6 @@ object VolumeKeyWatcher {
     private const val DEV = "/dev/input/event2"
     private const val KEY_VOLUMEDOWN = 114
     private const val EV_KEY = 1
-
-    /** 双击判定窗口 */
     private const val DOUBLE_MS = 400L
 
     @Volatile private var running = false
@@ -32,76 +33,71 @@ object VolumeKeyWatcher {
 
     @Volatile var lastTrigger = "未触发"
     @Volatile var triggerCount = 0
+    @Volatile var diag = ""
 
     fun start() {
         if (running) return
-        val f = File(DEV)
-        if (!f.exists()) {
-            lastTrigger = "设备不存在: $DEV"
-            Log.w(TAG, lastTrigger)
-            return
-        }
         running = true
         worker = thread(name = "vol-key", isDaemon = true) {
-            Log.i(TAG, "volume watcher started")
             while (running) {
                 try {
-                    FileInputStream(DEV).use { fis ->
-                        val din = DataInputStream(fis)
-                        val buf = ByteArray(24)
-                        var fired = false
-                        while (running) {
-                            // 阻塞读满 24 字节
-                            var read = 0
-                            while (read < 24) {
-                                val n = din.read(buf, read, 24 - read)
-                                if (n < 0) break
-                                read += n
-                            }
-                            if (read < 24) break
-
-                            // 解析 little-endian: timeval(8+8) + type(2) + code(2) + value(4)
-                            val type = ((buf[16].toInt() and 0xFF) or
-                                    ((buf[17].toInt() and 0xFF) shl 8))
-                            val code = ((buf[18].toInt() and 0xFF) or
-                                    ((buf[19].toInt() and 0xFF) shl 8))
-                            val value = (buf[20].toInt() and 0xFF) or
-                                    ((buf[21].toInt() and 0xFF) shl 8) or
-                                    ((buf[22].toInt() and 0xFF) shl 16) or
-                                    ((buf[23].toInt() and 0xFF) shl 24)
-
-                            if (type != EV_KEY || code != KEY_VOLUMEDOWN) continue
-                            if (value != 1) continue   // 只看按下
-
-                            val now = System.currentTimeMillis()
-                            if (now - lastDownAt <= DOUBLE_MS) {
-                                lastDownAt = 0
-                                if (!fired) {
-                                    fired = true
-                                    triggerCount++
-                                    lastTrigger = "双击触发 #$triggerCount"
-                                    HookEntryBridge.log("VOL 双击触发")
-                                    App.get().let { ScanAction.trigger(it) }
-                                    // 500ms 内不再重复触发
-                                    Thread.sleep(500)
-                                    fired = false
-                                }
-                            } else {
-                                lastDownAt = now
-                            }
-                        }
-                    }
+                    val proc = ProcessBuilder("su", "-c", "cat $DEV")
+                        .redirectErrorStream(false)
+                        .start()
+                    diag = "已连接 $DEV"
+                    Log.i(TAG, diag)
+                    readLoop(proc.inputStream)
                 } catch (e: Exception) {
-                    lastTrigger = "读取出错: ${e.javaClass.simpleName}"
-                    Log.w(TAG, "vol read error", e)
-                    Thread.sleep(1500)
+                    diag = "启动失败: ${e.javaClass.simpleName}"
+                    Log.w(TAG, diag, e)
+                    Thread.sleep(2000)
                 }
             }
         }
     }
 
+    private fun readLoop(input: InputStream) {
+        val buf = ByteArray(24)
+        while (running) {
+            var read = 0
+            while (read < 24) {
+                val n = input.read(buf, read, 24 - read)
+                if (n < 0) return
+                read += n
+            }
+            val type = le16(buf, 16)
+            val code = le16(buf, 18)
+            val value = le32(buf, 20)
+
+            if (type != EV_KEY || code != KEY_VOLUMEDOWN) continue
+            if (value != 1) continue
+
+            val now = System.currentTimeMillis()
+            if (now - lastDownAt in 1..DOUBLE_MS) {
+                lastDownAt = 0
+                triggerCount++
+                lastTrigger = "双击触发 #$triggerCount"
+                HookEntryBridge.log(lastTrigger)
+                runCatching { ScanAction.trigger(App.get()) }
+                try { Thread.sleep(600) } catch (_: InterruptedException) { }
+            } else {
+                lastDownAt = now
+            }
+        }
+    }
+
+    private fun le16(b: ByteArray, o: Int): Int =
+        (b[o].toInt() and 0xFF) or ((b[o + 1].toInt() and 0xFF) shl 8)
+
+    private fun le32(b: ByteArray, o: Int): Int =
+        (b[o].toInt() and 0xFF) or
+                ((b[o + 1].toInt() and 0xFF) shl 8) or
+                ((b[o + 2].toInt() and 0xFF) shl 16) or
+                ((b[o + 3].toInt() and 0xFF) shl 24)
+
     fun stop() {
         running = false
+        runCatching { ProcessBuilder("su", "-c", "pkill -f 'cat $DEV'").start() }
         worker = null
         lastTrigger = "已停止"
     }

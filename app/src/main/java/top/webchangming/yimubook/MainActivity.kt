@@ -216,7 +216,7 @@ fun MainScreen(activity: MainActivity) {
         var volOn by remember { mutableStateOf(activity.getSharedPreferences("ball", 0).getBoolean("volkey", true)) }
         StatusCard(
             title = if (volOn) "✓ 双击音量减键 = 识屏记账" else "音量键触发已关闭",
-            sub = "$volStat\n不用悬浮球，按两下音量减键即可",
+            sub = "$volStat\n连接: ${VolumeKeyWatcher.diag}\n按两下音量减键即可",
             color = if (volOn) c.primaryContainer else c.surfaceVariant
         ) {
             Button(onClick = {
