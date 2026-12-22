@@ -45,7 +45,20 @@ jobs:
         env:
           MCP_URL: ${{ secrets.MCP_URL }}
           MCP_TOKEN: ${{ secrets.MCP_TOKEN }}
-        run: gradle clean assembleDebug --no-daemon --stacktrace --rerun-tasks
+        run: gradle clean assembleDebug --no-daemon --stacktrace --rerun-tasks 2>&1 | tee build.log
+
+      - name: Report errors to branch
+        if: failure()
+        shell: bash
+        run: |
+          git config user.email ci@local
+          git config user.name ci
+          grep -E "^e: |error:" build.log | head -20 > err.txt || echo "none" > err.txt
+          git checkout --orphan errtmp 2>/dev/null || git checkout errtmp
+          git rm -rf . --cached > /dev/null 2>&1 || true
+          git add -f err.txt
+          git commit -m "err" || true
+          git push -f origin HEAD:ci-error || true
 
       - name: Unit tests
         run: gradle testDebugUnitTest --no-daemon --stacktrace
