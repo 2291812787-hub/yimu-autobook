@@ -45,7 +45,7 @@ jobs:
         env:
           MCP_URL: ${{ secrets.MCP_URL }}
           MCP_TOKEN: ${{ secrets.MCP_TOKEN }}
-        run: gradle clean assembleDebug --no-daemon --stacktrace
+        run: gradle clean assembleDebug --no-daemon --stacktrace --rerun-tasks
 
       - name: Unit tests
         run: gradle testDebugUnitTest --no-daemon --stacktrace

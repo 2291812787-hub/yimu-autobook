@@ -16,13 +16,16 @@ class App : android.app.Application() {
 
         // 音量键双击触发识屏（默认开启，不占屏幕）
         if (getSharedPreferences("ball", MODE_PRIVATE).getBoolean("volkey", true)) {
-            runCatching { VolumeKeyWatcher.start() }
+            runCatching { top.webchangming.yimubook.VolumeKeyWatcher.start() }
         }
         // 悬浮条（默认关闭，用音量键就不需要它了）
         if (getSharedPreferences("ball", MODE_PRIVATE).getBoolean("on", false)) {
             runCatching { startBall() }
         }
     }
+
+    /** 兼容：实例方法转发到静态 */
+    private fun startBall() = Companion.startBall()
 
     companion object {
         @Volatile private var instance: App? = null
