@@ -72,14 +72,18 @@ jobs:
           name: yimu-autobook-apk
           path: app/build/outputs/apk/debug/*.apk
       - name: Publish APK to ci-build branch
-        if: success()
+        if: always()
+        continue-on-error: true
         run: |
+          set -x
           git config user.email "ci@local"
           git config user.name "ci"
-          mkdir -p /tmp/pub && cp app/build/outputs/apk/debug/app-debug.apk /tmp/pub/yimu-autobook.apk
-          git checkout -B ci-build-tmp
-          git rm -rf . --cached > /dev/null 2>&1 || true
+          mkdir -p /tmp/pub
+          cp app/build/outputs/apk/debug/app-debug.apk /tmp/pub/yimu-autobook.apk || exit 0
+          # 用 orphan 分支，确保 ci-build 只含 APK 一个文件
+          git checkout --orphan ci-build-pub-${GITHUB_RUN_NUMBER} || true
+          git rm -rf . > /dev/null 2>&1 || true
           cp /tmp/pub/yimu-autobook.apk ./yimu-autobook.apk
           git add -f yimu-autobook.apk
-          git commit -m "APK build ${GITHUB_RUN_NUMBER}"
+          git commit -m "APK build ${GITHUB_RUN_NUMBER}" --allow-empty
           git push -f origin HEAD:ci-build
