@@ -3,53 +3,56 @@ package top.webchangming.yimubook
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import java.net.URLEncoder
 
 /**
- * 一木记账的 URL Scheme 写入通道。
+ * 用一木记账的 URL Scheme 直接记账。
  *
- * 官方文档：yimu://api/addbill?type=expense&money=..&asset=..&time=..&remark=..
+ * 参数（部分未在官方文档里，靠实测确认）：
+ *   type=expense|income
+ *   money=12.34
+ *   asset=账户名
+ *   parentCategory=一级分类     ← 关键，之前误用 category 所以不生效
+ *   childCategory=二级分类
+ *   time=yyyy-MM-dd HH:mm
+ *   remark=备注
  *
- * 优点（相对 MCP）：
- *   - 不依赖一木的 MCP 服务常驻
- *   - 不需要鉴权 token
- *   - 只要一木 App 在，就能记账
- *
- * 实测限制：带 category 参数会导致整体写入失败，所以分类靠 MCP 事后补正。
+ * 优点：不依赖 MCP 服务常驻、不需要鉴权，只要一木 App 在就能写。
  */
 object YimuScheme {
 
     fun addBill(
+        ctx: Context,
         amount: Double,
-        account: String,
-        category: String,
-        remark: String,
-        time: String
+        account: String = "",
+        parentCategory: String = "",
+        childCategory: String = "",
+        remark: String = "",
+        type: String = "expense",
+        time: String = ""
     ): Boolean {
-        val ctx = runCatching { App.get() }.getOrNull() ?: return false
         val money = String.format(java.util.Locale.CHINA, "%.2f", amount)
-
-        val url = buildString {
+        val q = buildString {
             append("yimu://api/addbill?")
-            append("type=expense")
-            append("&money=").append(money)
+            append("type=").append(enc(type))
+            append("&money=").append(enc(money))
             if (account.isNotBlank()) append("&asset=").append(enc(account))
-            append("&time=").append(enc(time.replace(' ', '+')))
-            append("&remark=").append(enc(remark))
+            if (parentCategory.isNotBlank()) append("&parentCategory=").append(enc(parentCategory))
+            if (childCategory.isNotBlank()) append("&childCategory=").append(enc(childCategory))
+            if (time.isNotBlank()) append("&time=").append(enc(time))
+            if (remark.isNotBlank()) append("&remark=").append(enc(remark))
         }
-
-        HookEntryBridge.log("scheme: $url")
         return try {
-            val i = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            ctx.startActivity(i)
+            ctx.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(q)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            HookEntryBridge.log("scheme ok: $q")
             true
         } catch (e: Exception) {
-            HookEntryBridge.log("scheme failed: ${e.javaClass.simpleName} ${e.message}")
+            HookEntryBridge.log("scheme fail: ${e.message}")
             false
         }
     }
 
-    private fun enc(s: String): String =
-        java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+    private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
 }

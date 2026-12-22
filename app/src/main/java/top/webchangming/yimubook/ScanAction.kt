@@ -78,11 +78,16 @@ object ScanAction {
         val timeStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date())
 
         // ① 主路径：URL Scheme —— 不依赖 MCP 服务常驻，只要一木 App 在就能记
+        // 分类拆成一级 / 二级
+        val (parentCat, childCat) = splitCategory(p.category)
         val schemeOk = YimuScheme.addBill(
+            ctx = ctx,
             amount = p.amount,
             account = acct,
-            category = "",
+            parentCategory = parentCat,
+            childCategory = childCat,
             remark = p.remark.take(100),
+            type = if (p.type == "income") "income" else "expense",
             time = timeStr
         )
         HookEntryBridge.log("scheme=$schemeOk acct=$acct")
@@ -92,7 +97,8 @@ object ScanAction {
             HookEntryBridge.log(lastResult)
             toast(lastResult)
             // ② 补分类：MCP 若在线，把刚记的这笔分类改对（失败也不影响已入账）
-            if (p.category.isNotBlank()) fixCategory(p, timeStr)
+            if (parentCat.isBlank()) HookEntryBridge.log("分类为空，记为其他")
+            else fixCategory(p, timeStr)
         } else {
             // ③ Scheme 失败再退回 MCP
             val args = JSONObject().apply {
@@ -117,6 +123,14 @@ object ScanAction {
     }
 
     /** 用 MCP 把刚写入的账单分类改正（可选增强） */
+    /** "服饰/个护-护肤美妆" → ("服饰/个护", "护肤美妆")；"服饰/个护" → ("服饰/个护","") */
+    private fun splitCategory(full: String): Pair<String, String> {
+        if (full.isBlank()) return "" to ""
+        val i = full.indexOf('-')
+        return if (i > 0) full.substring(0, i).trim() to full.substring(i + 1).trim()
+        else full.trim() to ""
+    }
+
     private fun fixCategory(p: DeepSeek.Result, timeStr: String) {
         runCatching {
             val mcp = McpClient(baseUrl = McpConfig.url(App.get()), token = McpConfig.token(App.get()))
