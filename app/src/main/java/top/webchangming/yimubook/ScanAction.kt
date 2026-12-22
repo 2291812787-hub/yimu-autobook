@@ -167,7 +167,7 @@ object ScanAction {
 /**
  * 音量键监听 —— 双击音量减键触发识屏。
  *
- * 关键：普通 App 受 SELinux 限制读不了 /dev/input/*，
+ * 关键：普通 App 受 SELinux 限制读不了 /dev/input 目录，
  * 所以通过 su 起一个 cat 进程，把事件流读进来。
  *
  * 事件格式（实测确认，24 字节一个）：
