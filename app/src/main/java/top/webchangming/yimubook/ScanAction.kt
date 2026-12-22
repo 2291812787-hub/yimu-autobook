@@ -58,7 +58,20 @@ object ScanAction {
         }.start()
     }
 
+    /** 最近写入指纹：金额+商户，5 分钟内不重复 */
+    private val recentWrites = HashMap<String, Long>()
+    private const val DEDUP_MS = 300_000L
+
     private fun writeToYimu(p: DeepSeek.Result, ctx: Context) {
+        val fp = "%.2f|%s".format(p.amount, p.merchant)
+        val now = System.currentTimeMillis()
+        val last = recentWrites[fp]
+        if (last != null && now - last < DEDUP_MS) {
+            lastResult = "重复跳过（5分钟内已记过 ${p.amount}）"
+            HookEntryBridge.log(lastResult)
+            return
+        }
+        recentWrites[fp] = now
         val acct = AccountMapper.resolve(p.account, p.account)
             .ifBlank { AccountMapper.defaultFor(p.merchant) }
             .ifBlank { AccountMapper.defaultCard }
@@ -79,13 +92,27 @@ object ScanAction {
                 val real = r.optString("account").takeIf { it.isNotBlank() && it != "null" } ?: acct
                 lastResult = "✓ ¥${p.amount} → ${p.category} / $real"
                 HookEntryBridge.log(lastResult)
+                toast(lastResult)
             } else {
-                lastResult = "写入被拒: ${r.optString("message").take(60)}"
+                lastResult = "✗ 被拒: ${r.optString("message").take(60)}"
                 HookEntryBridge.log(lastResult)
+                toast(lastResult)
             }
         } catch (e: Exception) {
-            lastResult = "写入失败: ${e.javaClass.simpleName}"
+            lastResult = "✗ 写入失败: ${e.javaClass.simpleName}"
             HookEntryBridge.log("$lastResult ${e.message}")
+            toast(lastResult)
+        }
+    }
+
+    /** 在屏幕上弹提示，让用户立刻知道结果 */
+    private fun toast(msg: String) {
+        runCatching {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                android.widget.Toast.makeText(
+                    App.get(), msg, android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 

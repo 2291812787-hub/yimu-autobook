@@ -42,6 +42,26 @@ object DeepSeek {
         "假一赔四", "15天价保", "破损包退", "查看物流", "催物流", "更多", "全部订单"
     )
 
+    /**
+     * 本地从界面文字里取「实付款」金额 —— 比让 AI 算更可靠。
+     * 匹配：实付款¥189 / 实付款 ￥189.00 / 实付款189元
+     */
+    fun extractPaidAmount(text: String): Double? {
+        val patterns = listOf(
+            Regex("""实付款[^\d¥￥]{0,6}[¥￥]?\s*(\d+(?:\.\d{1,2})?)"""),
+            Regex("""实付[^\d¥￥]{0,6}[¥￥]?\s*(\d+(?:\.\d{1,2})?)"""),
+            Regex("""支付金额\s*(\d+(?:\.\d{1,2})?)\s*元"""),
+            Regex("""付款金额\s*(\d+(?:\.\d{1,2})?)\s*元""")
+        )
+        for (p in patterns) {
+            p.find(text)?.let {
+                val v = it.groupValues[1].toDoubleOrNull()
+                if (v != null && v > 0) return v
+            }
+        }
+        return null
+    }
+
     fun cleanRemark(text: String): String {
         var t = text
         STATUS_WORDS.forEach { w -> t = t.replace(w, "") }
@@ -64,6 +84,9 @@ object DeepSeek {
 3. category 只能从这些里面选：${CATEGORIES.joinToString("、")}
 4. 如果看不出是一笔已经发生的消费，amount 返回 0
 5. account 从文字里找支付方式（如"平安银行信用卡(6116)"填"平安银行信用卡"，"零钱"填"微信钱包"，"花呗"填"花呗"）
+8. 【金额规则·最重要】只认"实付款"/"实付"/"实付款¥X"/"支付金额X元"后面那个数字。
+   禁止自己计算！禁止用"商品总价"、"原价"、"优惠"相减！
+   例：页面出现 商品总价¥258、店铺优惠-¥69、实付款¥189 → amount 必须是 189，不是 225.5，不是 258
 6. merchant 填店铺或商户名（如"芬汀旗舰店"、"美团"、"肯德基"）
 7. remark 只填商品本身，不要带订单状态词
    ✅ 正确：「德绒保暖背心女款」「小米杂粮馒头」
@@ -108,7 +131,15 @@ $screenText
                 content.lastIndexOf('}') + 1
             )
             val o = JSONObject(json)
-            val amount = o.optDouble("amount", 0.0)
+            // 本地校验：页面里有「实付款」就用本地取的值，覆盖 AI 的判断
+            val localPaid = extractPaidAmount(screenText)
+            var amount = o.optDouble("amount", 0.0)
+            if (localPaid != null && localPaid > 0) {
+                if (kotlin.math.abs(amount - localPaid) > 0.01) {
+                    HookEntryBridge.log("金额纠正: AI=$amount → 实付款=$localPaid")
+                }
+                amount = localPaid
+            }
             if (amount <= 0) return null
 
             val cat = o.optString("category").let {
