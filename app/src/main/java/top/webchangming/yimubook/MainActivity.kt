@@ -53,6 +53,7 @@ fun MainScreen(activity: MainActivity) {
     var a11yHits by remember { mutableStateOf(ScreenReaderService.hitCount) }
     var a11yLast by remember { mutableStateOf(ScreenReaderService.lastDetailText) }
     var scanRes by remember { mutableStateOf(ScanAction.lastResult) }
+    var volStat by remember { mutableStateOf(VolumeKeyWatcher.lastTrigger) }
     var canOverlay by remember { mutableStateOf(android.provider.Settings.canDrawOverlays(activity)) }
     var lastResult by remember { mutableStateOf(AutoBook.lastResult) }
     var detail by remember { mutableStateOf(AutoBook.lastDetail) }
@@ -92,6 +93,7 @@ fun MainScreen(activity: MainActivity) {
             a11yHits = ScreenReaderService.hitCount
             a11yLast = ScreenReaderService.lastDetailText
             scanRes = ScanAction.lastResult
+            volStat = VolumeKeyWatcher.lastTrigger
             canOverlay = android.provider.Settings.canDrawOverlays(activity)
             lastResult = AutoBook.lastResult
             detail = AutoBook.lastDetail
@@ -206,6 +208,22 @@ fun MainScreen(activity: MainActivity) {
             color = if (a11yOn) c.secondaryContainer else c.errorContainer
         ) {
             Text("淘宝收银台自动识别金额与银行卡，付款后写入一木", fontSize = 10.sp)
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // 音量键双击触发（主入口）
+        var volOn by remember { mutableStateOf(activity.getSharedPreferences("ball", 0).getBoolean("volkey", true)) }
+        StatusCard(
+            title = if (volOn) "✓ 双击音量减键 = 识屏记账" else "音量键触发已关闭",
+            sub = "$volStat\n不用悬浮球，按两下音量减键即可",
+            color = if (volOn) c.primaryContainer else c.surfaceVariant
+        ) {
+            Button(onClick = {
+                if (volOn) VolumeKeyWatcher.stop() else VolumeKeyWatcher.start()
+                volOn = !volOn
+                activity.getSharedPreferences("ball", 0).edit().putBoolean("volkey", volOn).apply()
+            }) { Text(if (volOn) "关闭" else "开启") }
         }
 
         Spacer(Modifier.height(10.dp))

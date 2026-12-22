@@ -14,7 +14,12 @@ class App : android.app.Application() {
         super.onCreate()
         instance = this
 
-        if (getSharedPreferences("ball", MODE_PRIVATE).getBoolean("on", true)) {
+        // 音量键双击触发识屏（默认开启，不占屏幕）
+        if (getSharedPreferences("ball", MODE_PRIVATE).getBoolean("volkey", true)) {
+            runCatching { VolumeKeyWatcher.start() }
+        }
+        // 悬浮条（默认关闭，用音量键就不需要它了）
+        if (getSharedPreferences("ball", MODE_PRIVATE).getBoolean("on", false)) {
             runCatching { startBall() }
         }
     }
