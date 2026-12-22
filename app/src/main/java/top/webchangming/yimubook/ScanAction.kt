@@ -75,33 +75,66 @@ object ScanAction {
         val acct = AccountMapper.resolve(p.account, p.account)
             .ifBlank { AccountMapper.defaultFor(p.merchant) }
             .ifBlank { AccountMapper.defaultCard }
+        val timeStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date())
 
-        val args = JSONObject().apply {
-            put("amount", p.amount)
-            put("type", if (p.type == "income") "income" else "expense")
-            put("category", p.category)
-            if (acct.isNotBlank()) put("account", acct)
-            put("remark", p.remark.take(120))
-            put("time", SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date()))
-        }
+        // ① 主路径：URL Scheme —— 不依赖 MCP 服务常驻，只要一木 App 在就能记
+        val schemeOk = YimuScheme.addBill(
+            amount = p.amount,
+            account = acct,
+            category = "",
+            remark = p.remark.take(100),
+            time = timeStr
+        )
+        HookEntryBridge.log("scheme=$schemeOk acct=$acct")
 
-        try {
-            val r = McpClient(baseUrl = McpConfig.url(App.get()), token = McpConfig.token(App.get()))
-                .callTool("add_bill", args)
-            if (r.optBoolean("success", false)) {
-                val real = r.optString("account").takeIf { it.isNotBlank() && it != "null" } ?: acct
-                lastResult = "✓ ¥${p.amount} → ${p.category} / $real"
-                HookEntryBridge.log(lastResult)
-                toast(lastResult)
-            } else {
-                lastResult = "✗ 被拒: ${r.optString("message").take(60)}"
-                HookEntryBridge.log(lastResult)
-                toast(lastResult)
-            }
-        } catch (e: Exception) {
-            lastResult = "✗ 写入失败: ${e.javaClass.simpleName}"
-            HookEntryBridge.log("$lastResult ${e.message}")
+        if (schemeOk) {
+            lastResult = "✓ ¥${p.amount} → ${p.remark.take(16)}"
+            HookEntryBridge.log(lastResult)
             toast(lastResult)
+            // ② 补分类：MCP 若在线，把刚记的这笔分类改对（失败也不影响已入账）
+            if (p.category.isNotBlank()) fixCategory(p, timeStr)
+        } else {
+            // ③ Scheme 失败再退回 MCP
+            val args = JSONObject().apply {
+                put("amount", p.amount)
+                put("type", if (p.type == "income") "income" else "expense")
+                put("category", p.category)
+                if (acct.isNotBlank()) put("account", acct)
+                put("remark", p.remark.take(100))
+                put("time", timeStr)
+            }
+            try {
+                val r = McpClient(baseUrl = McpConfig.url(App.get()), token = McpConfig.token(App.get()))
+                    .callTool("add_bill", args)
+                lastResult = if (r.optBoolean("success", false))
+                    "✓ ¥${p.amount} → ${p.category}" else "✗ ${r.optString("message").take(50)}"
+            } catch (e: Exception) {
+                lastResult = "✗ 两种写入都失败: ${e.javaClass.simpleName}"
+            }
+            HookEntryBridge.log(lastResult)
+            toast(lastResult)
+        }
+    }
+
+    /** 用 MCP 把刚写入的账单分类改正（可选增强） */
+    private fun fixCategory(p: DeepSeek.Result, timeStr: String) {
+        runCatching {
+            val mcp = McpClient(baseUrl = McpConfig.url(App.get()), token = McpConfig.token(App.get()))
+            val q = mcp.callTool("query_bills", JSONObject().apply {
+                put("limit", 5); put("sort", "time_desc")
+            })
+            val bills = q.optJSONArray("bills") ?: return
+            for (i in 0 until bills.length()) {
+                val b = bills.optJSONObject(i) ?: continue
+                if (kotlin.math.abs(b.optDouble("amount", 0.0) - p.amount) < 0.01) {
+                    mcp.callTool("update_bill", JSONObject().apply {
+                        put("id", b.optLong("id"))
+                        put("category", p.category)
+                    })
+                    HookEntryBridge.log("分类已补正: ${p.category}")
+                    break
+                }
+            }
         }
     }
 
